@@ -1,0 +1,1763 @@
+{
+  "entities": {
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account profile containing PII isolated from public reads.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "PrivacyAlert": {
+      "title": "PrivacyAlert",
+      "description": "Owner-only alert recording a detected potential PII leak.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "surface": {
+          "type": "string",
+          "enum": ["post", "status", "comment", "chat", "page", "live", "audit"]
+        },
+        "categories": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "actionTaken": {
+          "type": "string",
+          "enum": ["blocked", "redacted", "flagged"]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "surface", "categories", "actionTaken", "summary", "createdAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Real-time social notification delivered to a member when someone reacts, likes, comments, replies, follows, connects, goes live, or calls.",
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "reaction",
+            "like",
+            "comment",
+            "reply",
+            "follow",
+            "friend_request",
+            "friend_accept",
+            "live_started",
+            "stage_request",
+            "stage_approved",
+            "video_call",
+            "homecell_invite",
+            "homecell_approved",
+            "homecell_meeting",
+            "homecell_live",
+            "homecell_discussion",
+            "homecell_prayer_reply",
+            "homecell_announcement"
+          ]
+        },
+        "reactionEmoji": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16
+        },
+        "targetCollection": {
+          "type": "string",
+          "enum": [
+            "posts",
+            "statuses",
+            "pages",
+            "chat_messages",
+            "friendships",
+            "live_sessions",
+            "video_rooms",
+            "homecells"
+          ]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["recipientId", "actorId", "actorName", "type", "targetCollection", "targetId", "message", "read", "createdAt"]
+    },
+    "Status": {
+      "title": "Status",
+      "description": "24-hour ephemeral Vibelife status update.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "authorInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "mediaUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 450000
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["image", "video"]
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["authorId", "authorName", "authorInitials", "text", "visibility", "createdAt", "expiresAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Social feed post with optional photo or flyer attachment.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "authorInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "imageData": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 450000
+        },
+        "likesCount": {
+          "type": "number"
+        },
+        "commentsCount": {
+          "type": "number"
+        },
+        "lastCommentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scheduledAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "scheduled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["authorId", "authorName", "authorInitials", "verified", "text", "likesCount", "commentsCount", "visibility", "createdAt", "updatedAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "User like marker on a post.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment or nested reply on a feed post.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "parentCommentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "replyToAuthorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["postId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "Page": {
+      "title": "Page",
+      "description": "Creator or community page on Vibelife.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "followersCount": {
+          "type": "number"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "category", "ownerId", "ownerName", "followersCount", "visibility", "createdAt", "updatedAt"]
+    },
+    "PageFollower": {
+      "title": "PageFollower",
+      "description": "Follower marker for a creator or community page.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time message in the Vibelife Social Lounge.",
+      "type": "object",
+      "properties": {
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["senderId", "senderName", "text", "visibility", "createdAt"]
+    },
+    "Reaction": {
+      "title": "Reaction",
+      "description": "User emoji reaction on a post, status, live broadcast, or chat message.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reaction": {
+          "type": "string",
+          "enum": ["like", "love", "care", "fire", "mind_blown", "laugh", "wow", "sad", "angry", "clap"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "targetId", "reaction", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public discoverable Vibelife member profile without PII for friend search and people-you-may-know.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "city": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 280
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "handle", "initials", "visibility", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Bidirectional social graph connection or pending request between two Vibelife members.",
+      "type": "object",
+      "properties": {
+        "userA": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userB": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requestedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userA", "userB", "requestedBy", "status", "createdAt", "updatedAt"]
+    },
+    "LiveSession": {
+      "title": "LiveSession",
+      "description": "Live broadcast session where a host goes live with spectators and approved on-stage participants.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "hostInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "status": {
+          "type": "string",
+          "enum": ["live", "ended"]
+        },
+        "spectatorCount": {
+          "type": "number"
+        },
+        "participantCount": {
+          "type": "number"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"]
+        },
+        "homecellId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sermonNotes": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "hostId", "hostName", "hostInitials", "status", "spectatorCount", "participantCount", "visibility", "createdAt", "updatedAt"]
+    },
+    "LiveParticipant": {
+      "title": "LiveParticipant",
+      "description": "Participant or spectator inside a LiveSession.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "role": {
+          "type": "string",
+          "enum": ["host", "spectator", "requested", "participant"]
+        },
+        "camOn": {
+          "type": "boolean"
+        },
+        "micOn": {
+          "type": "boolean"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["sessionId", "userId", "displayName", "initials", "role", "camOn", "micOn", "joinedAt", "updatedAt"]
+    },
+    "LiveSessionMessage": {
+      "title": "LiveSessionMessage",
+      "description": "Live chat message sent inside an active live broadcast by the host, participants, or spectators.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["host", "participant", "spectator"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["sessionId", "senderId", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "VideoRoom": {
+      "title": "VideoRoom",
+      "description": "Multi-person video chat room or direct 1-on-1 video call room.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "roomType": {
+          "type": "string",
+          "enum": ["group", "direct_call", "homecell_call"]
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "calleeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "calleeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "homecellId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "audioOnly": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "ended"]
+        },
+        "participantCount": {
+          "type": "number"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "roomType", "hostId", "hostName", "status", "participantCount", "visibility", "createdAt", "updatedAt"]
+    },
+    "VideoRoomParticipant": {
+      "title": "VideoRoomParticipant",
+      "description": "Active member inside a VideoRoom.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "camOn": {
+          "type": "boolean"
+        },
+        "micOn": {
+          "type": "boolean"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roomId", "userId", "displayName", "initials", "camOn", "micOn", "joinedAt", "updatedAt"]
+    },
+    "VideoRoomMessage": {
+      "title": "VideoRoomMessage",
+      "description": "Chat message sent inside a VideoRoom.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roomId", "senderId", "senderName", "text", "createdAt"]
+    },
+    "Ad": {
+      "title": "Ad",
+      "description": "Sponsored Vibelife ad creative (9:16 portrait, 4:5 feed, 1:1 square, or 16:9 widescreen) displayed across Vibelife.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ownerInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "brandName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 100
+        },
+        "body": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 320
+        },
+        "ctaLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "targetUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "format": {
+          "type": "string",
+          "enum": ["portrait_9_16", "portrait_4_5", "square_1_1", "cover_16_9"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["obsidian_cyan", "gold_prestige", "emerald_live", "midnight_violet"]
+        },
+        "imageData": {
+          "type": "string",
+          "maxLength": 450000
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "pending", "private"]
+        },
+        "clicksCount": {
+          "type": "number"
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["1_week", "2_weeks", "3_weeks", "4_weeks"]
+        },
+        "durationWeeks": {
+          "type": "number"
+        },
+        "priceZar": {
+          "type": "number"
+        },
+        "billingStatus": {
+          "type": "string",
+          "enum": ["paid", "pending_payment", "preview_test"]
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "ownerInitials",
+        "brandName",
+        "headline",
+        "body",
+        "ctaLabel",
+        "targetUrl",
+        "category",
+        "format",
+        "theme",
+        "visibility",
+        "clicksCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BibleNote": {
+      "title": "BibleNote",
+      "description": "Owner-only personal Scripture highlight, bookmark, and study note.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "bookName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "chapter": {
+          "type": "number"
+        },
+        "verse": {
+          "type": "number"
+        },
+        "verseText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "noteText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "highlightColor": {
+          "type": "string",
+          "enum": ["gold", "blue", "emerald", "rose"]
+        },
+        "bookmarked": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "reference",
+        "bookName",
+        "chapter",
+        "verse",
+        "verseText",
+        "noteText",
+        "bookmarked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BibleProgress": {
+      "title": "BibleProgress",
+      "description": "Owner-only Bible reading plan, chapter, and study lesson completion progress.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["chapter", "plan_day", "study_lesson"]
+        },
+        "itemKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "itemType", "itemKey", "label", "completed", "updatedAt"]
+    },
+    "BibleStudy": {
+      "title": "BibleStudy",
+      "description": "Community-created Bible study guide open for group discussion.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "authorInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "passageRef": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "book": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "chapter": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1200
+        },
+        "questions": {
+          "type": "array"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "authorInitials",
+        "title",
+        "passageRef",
+        "book",
+        "chapter",
+        "category",
+        "summary",
+        "questions",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BibleStudyDiscussion": {
+      "title": "BibleStudyDiscussion",
+      "description": "Member reflection or prayer note inside a Bible study discussion.",
+      "type": "object",
+      "properties": {
+        "studyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "authorInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["studyId", "authorId", "authorName", "authorInitials", "text", "createdAt"]
+    },
+    "BibleTriviaQuestion": {
+      "title": "BibleTriviaQuestion",
+      "description": "Community-contributed Bible trivia multiple-choice question with Scripture reference.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Old Testament",
+            "Gospels & Jesus",
+            "Prophets & Kings",
+            "Parables & Miracles",
+            "Apostles & Epistles"
+          ]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["Easy", "Medium", "Hard"]
+        },
+        "question": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 320
+        },
+        "options": {
+          "type": "array"
+        },
+        "correctIndex": {
+          "type": "number"
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "book": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "chapter": {
+          "type": "number"
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 400
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "category",
+        "difficulty",
+        "question",
+        "options",
+        "correctIndex",
+        "reference",
+        "book",
+        "chapter",
+        "explanation",
+        "visibility",
+        "createdAt"
+      ]
+    },
+    "BibleTriviaScore": {
+      "title": "BibleTriviaScore",
+      "description": "Member Bible trivia round score posted to the community scoreboard.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "userInitials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "difficulty": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "score": {
+          "type": "number"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "streakBest": {
+          "type": "number"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "userInitials",
+        "category",
+        "difficulty",
+        "score",
+        "totalQuestions",
+        "streakBest",
+        "visibility",
+        "createdAt"
+      ]
+    },
+    "AdClick": {
+      "title": "AdClick",
+      "description": "Per-user click deduplication marker linked atomically to Ad clicksCount.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "DmThread": {
+      "title": "DmThread",
+      "description": "Durable private direct message or bounded private group thread strictly isolated to listed participants.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "isGroup": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantIds": {
+          "type": "array"
+        },
+        "participantNames": {
+          "type": "array"
+        },
+        "lastMessageText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "lastMessageAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "isGroup",
+        "createdBy",
+        "participantIds",
+        "participantNames",
+        "lastMessageText",
+        "lastMessageAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DmMessage": {
+      "title": "DmMessage",
+      "description": "Private direct message inside a DmThread visible only to authorized thread participants.",
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "participantIds": {
+          "type": "array"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["threadId", "senderId", "senderName", "participantIds", "text", "createdAt"]
+    },
+    "HomecellRoom": {
+      "title": "HomecellRoom",
+      "description": "Christian Homecell fellowship room with study topic, schedule, capacity, and public/private controls.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 4, "maxLength": 600 },
+        "studyTopic": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "leaderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leaderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "imageUrl": { "type": "string", "maxLength": 450000 },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "maxParticipants": { "type": "number" },
+        "nextMeetingAtMs": { "type": "number" },
+        "nextMeetingTitle": { "type": "string", "maxLength": 120 },
+        "memberCount": { "type": "number" },
+        "activeLiveSessionId": { "type": "string", "maxLength": 128 },
+        "activeCallRoomId": { "type": "string", "maxLength": 128 },
+        "lastModeratedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "studyTopic", "leaderId", "leaderName", "ownerId", "ownerName", "visibility", "maxParticipants", "nextMeetingAtMs", "memberCount", "createdAt", "updatedAt"]
+    },
+    "HomecellMember": {
+      "title": "HomecellMember",
+      "description": "Homecell fellowship member with server-validated role hierarchy (owner, leader, moderator, member).",
+      "type": "object",
+      "properties": {
+        "homecellId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["owner", "leader", "moderator", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["homecellId", "userId", "displayName", "initials", "role", "joinedAt", "updatedAt"]
+    },
+    "HomecellJoinRequest": {
+      "title": "HomecellJoinRequest",
+      "description": "Join request or leader invitation for a Homecell fellowship room.",
+      "type": "object",
+      "properties": {
+        "homecellId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "kind": { "type": "string", "enum": ["request", "invite"] },
+        "invitedBy": { "type": "string", "maxLength": 128 },
+        "invitedByName": { "type": "string", "maxLength": 80 },
+        "message": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["homecellId", "userId", "displayName", "initials", "kind", "message", "status", "createdAt", "updatedAt"]
+    },
+    "HomecellMeeting": {
+      "title": "HomecellMeeting",
+      "description": "Scheduled Bible study meeting or live session inside a Homecell.",
+      "type": "object",
+      "properties": {
+        "homecellId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "scheduledAtMs": { "type": "number" },
+        "meetingMode": { "type": "string", "enum": ["live_stream", "group_video", "audio_only"] },
+        "announcementNote": { "type": "string", "maxLength": 400 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["scheduled", "live", "ended"] },
+        "linkedRoomId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["homecellId", "title", "topic", "scheduledAtMs", "meetingMode", "createdBy", "createdByName", "status", "createdAt", "updatedAt"]
+    },
+    "HomecellDiscussion": {
+      "title": "HomecellDiscussion",
+      "description": "Bible verse reflection, question, testimony, or study note shared inside a Homecell discussion room.",
+      "type": "object",
+      "properties": {
+        "homecellId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorInitials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "authorPhotoUrl": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["verse", "question", "testimony", "study_note", "encouragement", "prayer_note"] },
+        "verseRef": { "type": "string", "maxLength": 80 },
+        "parentPostId": { "type": "string", "maxLength": 128 },
+        "replyToAuthorName": { "type": "string", "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["homecellId", "authorId", "authorName", "authorInitials", "category", "text", "createdAt"]
+    },
+    "HomecellPrayer": {
+      "title": "HomecellPrayer",
+      "description": "Prayer request or praise report inside a Homecell Prayer Room with private leader-only visibility control.",
+      "type": "object",
+      "properties": {
+        "homecellId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorInitials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "authorPhotoUrl": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["prayer_request", "testimony", "praise_report"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "text": { "type": "string", "minLength": 3, "maxLength": 1500 },
+        "isPrivate": { "type": "boolean" },
+        "isAnswered": { "type": "boolean" },
+        "answeredNote": { "type": "string", "maxLength": 400 },
+        "supportCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["homecellId", "authorId", "authorName", "authorInitials", "category", "title", "text", "isPrivate", "isAnswered", "supportCount", "createdAt", "updatedAt"]
+    },
+    "HomecellPrayerSupporter": {
+      "title": "HomecellPrayerSupporter",
+      "description": "Member prayer-support marker tied atomically to HomecellPrayer supportCount.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "HomecellPrayerComment": {
+      "title": "HomecellPrayerComment",
+      "description": "Encouraging reply or scripture comfort under a Homecell prayer request.",
+      "type": "object",
+      "properties": {
+        "prayerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorInitials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["prayerId", "authorId", "authorName", "authorInitials", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner-only private user profile storing email and identity metadata."
+    },
+    "/users/{userId}/privacy_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/PrivacyAlert" },
+      "description": "Owner-only private leak detection and security audit alerts."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Recipient-only activity notifications for reactions, likes, comments, replies, follows, friend requests, live broadcasts, and video calls."
+    },
+    "/users/{userId}/bible_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/BibleNote" },
+      "description": "Owner-only private Bible verse highlights, bookmarks, and study notes."
+    },
+    "/users/{userId}/bible_progress/{progressId}": {
+      "schema": { "$ref": "#/entities/BibleProgress" },
+      "description": "Owner-only Bible reading plan, chapter, and study lesson completion progress."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public discoverable profiles (displayName, handle, city, bio — no email/PII)."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Deterministic friend graph edges (userA__userB) supporting 1st-degree friends and 2nd-degree people-you-may-know."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/Status" },
+      "description": "24-hour status updates visible to Vibelife members."
+    },
+    "/statuses/{statusId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/Reaction" },
+      "description": "Reactions on a 24-hour status."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Social feed posts with optional photo/flyer attachments."
+    },
+    "/posts/{postId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/PostLike" },
+      "description": "Like documents tied atomically to post likesCount."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments under a specific post."
+    },
+    "/posts/{postId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/Reaction" },
+      "description": "Multi-emoji reactions on a feed post."
+    },
+    "/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/Page" },
+      "description": "Creator and community pages."
+    },
+    "/pages/{pageId}/followers/{userId}": {
+      "schema": { "$ref": "#/entities/PageFollower" },
+      "description": "Follower documents tied atomically to page followersCount."
+    },
+    "/chat_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Social Lounge real-time chat messages."
+    },
+    "/chat_messages/{messageId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/Reaction" },
+      "description": "Reactions on Social Lounge chat messages."
+    },
+    "/live_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LiveSession" },
+      "description": "Active and ended Live Broadcasts with host, spectators, and on-stage participants."
+    },
+    "/live_sessions/{sessionId}/participants/{userId}": {
+      "schema": { "$ref": "#/entities/LiveParticipant" },
+      "description": "Host, approved on-stage participants, stage requests, and spectators in a LiveSession."
+    },
+    "/live_sessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/LiveSessionMessage" },
+      "description": "Live chat messages in a LiveSession."
+    },
+    "/live_sessions/{sessionId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/Reaction" },
+      "description": "Live broadcast emoji reactions."
+    },
+    "/video_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/VideoRoom" },
+      "description": "Group Video Chat Rooms and direct 1-on-1 Video Calls."
+    },
+    "/video_rooms/{roomId}/participants/{userId}": {
+      "schema": { "$ref": "#/entities/VideoRoomParticipant" },
+      "description": "Participants connected inside a VideoRoom."
+    },
+    "/video_rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/VideoRoomMessage" },
+      "description": "Text chat inside a VideoRoom."
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/Ad" },
+      "description": "Public sponsored ad campaigns created by Vibelife members."
+    },
+    "/ads/{adId}/clicks/{userId}": {
+      "schema": { "$ref": "#/entities/AdClick" },
+      "description": "Per-user click marker tied atomically to Ad clicksCount."
+    },
+    "/dm_threads/{threadId}": {
+      "schema": { "$ref": "#/entities/DmThread" },
+      "description": "Private 1-on-1 and bounded group message threads accessible only to listed participants."
+    },
+    "/dm_threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DmMessage" },
+      "description": "Durable private direct messages inside a participant-only DmThread."
+    },
+    "/bible_studies/{studyId}": {
+      "schema": { "$ref": "#/entities/BibleStudy" },
+      "description": "Public community Bible study guides created by members."
+    },
+    "/bible_studies/{studyId}/discussions/{commentId}": {
+      "schema": { "$ref": "#/entities/BibleStudyDiscussion" },
+      "description": "Group discussion reflections under a BibleStudy."
+    },
+    "/bible_trivia_questions/{questionId}": {
+      "schema": { "$ref": "#/entities/BibleTriviaQuestion" },
+      "description": "Community-contributed Bible trivia questions."
+    },
+    "/bible_trivia_scores/{scoreId}": {
+      "schema": { "$ref": "#/entities/BibleTriviaScore" },
+      "description": "Public Bible trivia round scores for the community leaderboard."
+    },
+    "/homecells/{homecellId}": {
+      "schema": { "$ref": "#/entities/HomecellRoom" },
+      "description": "Homecell fellowship groups for Christian community, Bible study, prayer, and live meetings."
+    },
+    "/homecells/{homecellId}/members/{userId}": {
+      "schema": { "$ref": "#/entities/HomecellMember" },
+      "description": "Member directory and hierarchical roles inside a Homecell room."
+    },
+    "/homecells/{homecellId}/requests/{userId}": {
+      "schema": { "$ref": "#/entities/HomecellJoinRequest" },
+      "description": "Pending and processed membership join requests or invitations for a Homecell."
+    },
+    "/homecells/{homecellId}/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/HomecellMeeting" },
+      "description": "Scheduled meetings and live announcements for a Homecell."
+    },
+    "/homecells/{homecellId}/discussions/{postId}": {
+      "schema": { "$ref": "#/entities/HomecellDiscussion" },
+      "description": "Scripture discussions, questions, testimonies, and study notes inside a Homecell."
+    },
+    "/homecells/{homecellId}/discussions/{postId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/Reaction" },
+      "description": "Emoji reactions on Homecell discussion posts."
+    },
+    "/homecells/{homecellId}/prayers/{prayerId}": {
+      "schema": { "$ref": "#/entities/HomecellPrayer" },
+      "description": "Homecell prayer requests and testimonies with optional leader-only private visibility."
+    },
+    "/homecells/{homecellId}/prayers/{prayerId}/supporters/{userId}": {
+      "schema": { "$ref": "#/entities/HomecellPrayerSupporter" },
+      "description": "Prayed-with support records tied atomically to HomecellPrayer supportCount."
+    },
+    "/homecells/{homecellId}/prayers/{prayerId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/HomecellPrayerComment" },
+      "description": "Encouragement comments and scripture replies on a Homecell prayer request."
+    },
+    "/homecells/{homecellId}/prayers/{prayerId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/Reaction" },
+      "description": "Emoji reactions on a Homecell prayer request."
+    }
+  }
+}

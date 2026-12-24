@@ -1,0 +1,31 @@
+# UNVERIFIED in Linux sandbox: requires macOS + Xcode + XcodeGen (`brew install xcodegen`).
+# Do not commit Apple Team IDs, certificates, or provisioning profiles.
+name: VibeLife
+options:
+  bundleIdPrefix: com.vibe
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "2"
+    SWIFT_VERSION: "5.9"
+targets:
+  VibeLife:
+    type: application
+    platform: iOS
+    sources:
+      - path: VibeApp.swift
+      - path: LaunchScreen.storyboard
+    info:
+      path: Info.plist
+    entitlements:
+      path: VibeApp.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vibe.social
+        PRODUCT_NAME: VibeLife
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_BITCODE: NO

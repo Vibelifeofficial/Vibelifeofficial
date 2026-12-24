@@ -1,0 +1,6 @@
+{
+  "name": "VibeLife",
+  "description": "VibeLife — Your Life. Your Voice. Your Community. Free social feeds, 24h Stories, vertical Vibes videos, Friends & Groups, Messenger, Marketplace, video rooms, private 1-on-1 video calls, live broadcasts, and the Holy Bible, Trivia & Study Platform.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

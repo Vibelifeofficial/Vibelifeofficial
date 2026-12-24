@@ -1,0 +1,2449 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ================= GLOBAL PRIMITIVES =================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.admin == true ||
+        // Temporary fallback: remove once admin UID is verified in /admins/{uid} or admin custom claim is set
+        request.auth.token.email == 'sibusisozungou@gmail.com'
+      );
+    }
+
+    // ================= VALIDATION BLUEPRINTS =================
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivacyAlert(data, userId) {
+      return data.keys().hasAll(['userId', 'surface', 'categories', 'actionTaken', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'surface', 'categories', 'actionTaken', 'summary', 'createdAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.surface in ['post', 'status', 'comment', 'chat', 'page', 'live', 'audit']
+        && data.categories is string && data.categories.size() >= 1 && data.categories.size() <= 200
+        && data.actionTaken in ['blocked', 'redacted', 'flagged']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 280
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserNotification(data, userId) {
+      return data.keys().hasAll(['recipientId', 'actorId', 'actorName', 'type', 'targetCollection', 'targetId', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['recipientId', 'actorId', 'actorName', 'type', 'reactionEmoji', 'targetCollection', 'targetId', 'message', 'read', 'createdAt'])
+        && data.recipientId is string && data.recipientId == userId && isValidId(data.recipientId)
+        && data.actorId is string && isValidId(data.actorId)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && data.type in [
+          'reaction', 'like', 'comment', 'reply', 'follow',
+          'friend_request', 'friend_accept', 'live_started',
+          'stage_request', 'stage_approved', 'video_call',
+          'homecell_invite', 'homecell_approved', 'homecell_meeting',
+          'homecell_live', 'homecell_discussion', 'homecell_prayer_reply',
+          'homecell_announcement'
+        ]
+        && (!('reactionEmoji' in data) || (data.reactionEmoji is string && data.reactionEmoji.size() <= 16))
+        && data.targetCollection in ['posts', 'statuses', 'pages', 'chat_messages', 'friendships', 'live_sessions', 'video_rooms', 'homecells']
+        && data.targetId is string && isValidId(data.targetId)
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 240
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStatus(data) {
+      return data.keys().hasAll(['authorId', 'authorName', 'authorInitials', 'text', 'visibility', 'createdAt', 'expiresAt'])
+        && data.keys().hasOnly(['authorId', 'authorName', 'authorInitials', 'text', 'mediaUrl', 'mediaType', 'visibility', 'createdAt', 'expiresAt'])
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 4
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 280
+        && (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 450000))
+        && (!('mediaType' in data) || data.mediaType in ['image', 'video'])
+        && data.visibility == 'public'
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll(['authorId', 'authorName', 'authorInitials', 'verified', 'text', 'likesCount', 'commentsCount', 'visibility', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['authorId', 'authorName', 'authorInitials', 'verified', 'text', 'imageData', 'likesCount', 'commentsCount', 'lastCommentId', 'scheduledAt', 'visibility', 'createdAt', 'updatedAt'])
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 4
+        && data.verified is bool
+        && data.text is string && data.text.size() <= 2000
+        && (!('imageData' in data) || (data.imageData is string && data.imageData.size() <= 450000))
+        && (data.text.size() > 0 || ('imageData' in data && data.imageData.size() > 0))
+        && data.likesCount is int && data.likesCount >= 0
+        && data.commentsCount is int && data.commentsCount >= 0
+        && (!('lastCommentId' in data) || isValidId(data.lastCommentId))
+        && (!('scheduledAt' in data) || data.scheduledAt is timestamp)
+        && data.visibility in ['public', 'scheduled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPostLike(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'createdAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPostComment(data, postId) {
+      return data.keys().hasAll(['postId', 'authorId', 'authorName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['postId', 'authorId', 'authorName', 'text', 'parentCommentId', 'replyToAuthorName', 'createdAt'])
+        && data.postId is string && data.postId == postId && isValidId(data.postId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && (!('parentCommentId' in data) || isValidId(data.parentCommentId))
+        && (!('replyToAuthorName' in data) || (data.replyToAuthorName is string && data.replyToAuthorName.size() >= 1 && data.replyToAuthorName.size() <= 60))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPage(data) {
+      return data.keys().hasAll(['name', 'category', 'ownerId', 'ownerName', 'followersCount', 'visibility', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'category', 'description', 'ownerId', 'ownerName', 'followersCount', 'visibility', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 400))
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60
+        && data.followersCount is int && data.followersCount >= 0
+        && data.visibility == 'public'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPageFollower(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'createdAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['senderId', 'senderName', 'text', 'visibility', 'createdAt'])
+        && data.keys().hasOnly(['senderId', 'senderName', 'text', 'visibility', 'createdAt'])
+        && data.senderId is string && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 600
+        && data.visibility == 'public'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReaction(data, targetId, userId) {
+      return data.keys().hasAll(['userId', 'targetId', 'reaction', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'targetId', 'reaction', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.targetId is string && data.targetId == targetId && isValidId(data.targetId)
+        && data.reaction in ['like', 'love', 'care', 'fire', 'mind_blown', 'laugh', 'wow', 'sad', 'angry', 'clap']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'handle', 'initials', 'visibility', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'handle', 'initials', 'city', 'bio', 'visibility', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 40
+        && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 280))
+        && data.visibility == 'public'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data, pairId) {
+      return data.keys().hasAll(['userA', 'userB', 'requestedBy', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userA', 'userB', 'requestedBy', 'status', 'createdAt', 'updatedAt'])
+        && data.userA is string && data.userA.size() >= 1 && data.userA.size() <= 60 && isValidId(data.userA)
+        && data.userB is string && data.userB.size() >= 1 && data.userB.size() <= 60 && isValidId(data.userB)
+        && data.userA < data.userB
+        && pairId == data.userA + '__' + data.userB
+        && data.requestedBy is string && (data.requestedBy == data.userA || data.requestedBy == data.userB)
+        && data.status in ['pending', 'accepted']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveSession(data) {
+      return data.keys().hasAll(['title', 'hostId', 'hostName', 'hostInitials', 'status', 'spectatorCount', 'participantCount', 'visibility', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'topic', 'hostId', 'hostName', 'hostInitials', 'status', 'spectatorCount', 'participantCount', 'visibility', 'homecellId', 'sermonNotes', 'lastModeratedUid', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 80))
+        && data.hostId is string && isValidId(data.hostId)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60
+        && data.hostInitials is string && data.hostInitials.size() >= 1 && data.hostInitials.size() <= 4
+        && data.status in ['live', 'ended']
+        && data.spectatorCount is int && data.spectatorCount >= 0
+        && data.participantCount is int && data.participantCount >= 0
+        && data.visibility in ['public', 'private']
+        && (data.visibility == 'public' || 'homecellId' in data)
+        && (!('homecellId' in data) || isValidId(data.homecellId))
+        && (!('sermonNotes' in data) || (data.sermonNotes is string && data.sermonNotes.size() <= 1500))
+        && (!('lastModeratedUid' in data) || isValidId(data.lastModeratedUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveParticipant(data, sessionId, userId) {
+      return data.keys().hasAll(['sessionId', 'userId', 'displayName', 'initials', 'role', 'camOn', 'micOn', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['sessionId', 'userId', 'displayName', 'initials', 'role', 'camOn', 'micOn', 'joinedAt', 'updatedAt'])
+        && data.sessionId is string && data.sessionId == sessionId && isValidId(data.sessionId)
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
+        && data.role in ['host', 'spectator', 'requested', 'participant']
+        && data.camOn is bool
+        && data.micOn is bool
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveSessionMessage(data, sessionId) {
+      return data.keys().hasAll(['sessionId', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && data.keys().hasOnly(['sessionId', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && data.sessionId is string && data.sessionId == sessionId && isValidId(data.sessionId)
+        && data.senderId is string && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.senderRole in ['host', 'participant', 'spectator']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVideoRoom(data) {
+      return data.keys().hasAll(['name', 'roomType', 'hostId', 'hostName', 'status', 'participantCount', 'visibility', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'roomType', 'hostId', 'hostName', 'calleeId', 'calleeName', 'homecellId', 'audioOnly', 'status', 'participantCount', 'visibility', 'lastModeratedUid', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.roomType in ['group', 'direct_call', 'homecell_call']
+        && data.hostId is string && isValidId(data.hostId)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60
+        && (!('calleeId' in data) || isValidId(data.calleeId))
+        && (!('calleeName' in data) || (data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 60))
+        && (!('homecellId' in data) || isValidId(data.homecellId))
+        && (!('audioOnly' in data) || data.audioOnly is bool)
+        && data.status in ['active', 'ended']
+        && data.participantCount is int && data.participantCount >= 0
+        && data.visibility in ['public', 'private']
+        && (data.roomType != 'direct_call' || ('calleeId' in data && data.calleeId != data.hostId && data.visibility == 'private'))
+        && (data.roomType != 'homecell_call' || 'homecellId' in data)
+        && (!('lastModeratedUid' in data) || isValidId(data.lastModeratedUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideoRoomParticipant(data, roomId, userId) {
+      return data.keys().hasAll(['roomId', 'userId', 'displayName', 'initials', 'camOn', 'micOn', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'userId', 'displayName', 'initials', 'camOn', 'micOn', 'joinedAt', 'updatedAt'])
+        && data.roomId is string && data.roomId == roomId && isValidId(data.roomId)
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
+        && data.camOn is bool
+        && data.micOn is bool
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideoRoomMessage(data, roomId) {
+      return data.keys().hasAll(['roomId', 'senderId', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'senderId', 'senderName', 'text', 'createdAt'])
+        && data.roomId is string && data.roomId == roomId && isValidId(data.roomId)
+        && data.senderId is string && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdPlanFields(data) {
+      return (!('planId' in data) && !('durationWeeks' in data) && !('priceZar' in data)) || (
+        'planId' in data && 'durationWeeks' in data && 'priceZar' in data && (
+          (data.planId == '1_week' && data.durationWeeks == 1 && data.priceZar == 150) ||
+          (data.planId == '2_weeks' && data.durationWeeks == 2 && data.priceZar == 250) ||
+          (data.planId == '3_weeks' && data.durationWeeks == 3 && data.priceZar == 350) ||
+          (data.planId == '4_weeks' && data.durationWeeks == 4 && data.priceZar == 420)
+        )
+      );
+    }
+
+    function isValidAd(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'ownerInitials', 'brandName',
+          'headline', 'body', 'ctaLabel', 'targetUrl', 'category',
+          'format', 'theme', 'visibility', 'clicksCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerName', 'ownerInitials', 'brandName',
+          'headline', 'body', 'ctaLabel', 'targetUrl', 'category',
+          'format', 'theme', 'imageData', 'visibility', 'clicksCount',
+          'planId', 'durationWeeks', 'priceZar', 'billingStatus', 'expiresAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.ownerInitials is string && data.ownerInitials.size() >= 1 && data.ownerInitials.size() <= 4
+        && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 60
+        && data.headline is string && data.headline.size() >= 3 && data.headline.size() <= 100
+        && data.body is string && data.body.size() >= 5 && data.body.size() <= 320
+        && data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 32
+        && data.targetUrl is string && data.targetUrl.size() >= 1 && data.targetUrl.size() <= 500
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.format in ['portrait_9_16', 'portrait_4_5', 'square_1_1', 'cover_16_9']
+        && data.theme in ['obsidian_cyan', 'gold_prestige', 'emerald_live', 'midnight_violet']
+        && (!('imageData' in data) || (data.imageData is string && data.imageData.size() <= 450000))
+        && isValidAdPlanFields(data)
+        && (!('billingStatus' in data) || data.billingStatus in ['paid', 'pending_payment', 'preview_test'])
+        && (!('expiresAtMs' in data) || (data.expiresAtMs is int && data.expiresAtMs > 0))
+        && data.visibility in ['public', 'pending', 'private']
+        && (data.visibility != 'public' || !('billingStatus' in data) || data.billingStatus == 'paid')
+        && data.clicksCount is int && data.clicksCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdClick(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'createdAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDmThread(data) {
+      return data.keys().hasAll([
+          'title', 'isGroup', 'createdBy', 'participantIds', 'participantNames',
+          'lastMessageText', 'lastMessageAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'isGroup', 'createdBy', 'participantIds', 'participantNames',
+          'lastMessageText', 'lastMessageAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.isGroup is bool
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.participantIds is list && data.participantIds.size() >= 2 && data.participantIds.size() <= 20
+        && isValidId(data.participantIds[0]) && isValidId(data.participantIds[1])
+        && data.participantIds[0] != data.participantIds[1]
+        && (data.isGroup == true || data.participantIds.size() == 2)
+        && data.participantNames is list && data.participantNames.size() == data.participantIds.size()
+        && data.participantNames[0] is string && data.participantNames[0].size() >= 1 && data.participantNames[0].size() <= 80
+        && data.participantNames[1] is string && data.participantNames[1].size() >= 1 && data.participantNames[1].size() <= 80
+        && data.lastMessageText is string && data.lastMessageText.size() <= 1000
+        && data.lastMessageAtMs is int && data.lastMessageAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDmMessage(data, threadId) {
+      return data.keys().hasAll(['threadId', 'senderId', 'senderName', 'participantIds', 'text', 'createdAt'])
+        && data.keys().hasOnly(['threadId', 'senderId', 'senderName', 'participantIds', 'text', 'createdAt'])
+        && data.threadId is string && data.threadId == threadId && isValidId(data.threadId)
+        && data.senderId is string && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.participantIds is list && data.participantIds.size() >= 2 && data.participantIds.size() <= 20
+        && isValidId(data.participantIds[0]) && isValidId(data.participantIds[1])
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotificationContext(data, userId) {
+      return (
+        (data.type == 'friend_request' && data.targetCollection == 'friendships'
+          && exists(/databases/$(database)/documents/friendships/$(data.targetId))
+          && get(/databases/$(database)/documents/friendships/$(data.targetId)).data.requestedBy == request.auth.uid
+          && (
+            get(/databases/$(database)/documents/friendships/$(data.targetId)).data.userA == userId ||
+            get(/databases/$(database)/documents/friendships/$(data.targetId)).data.userB == userId
+          )) ||
+        (data.type == 'friend_accept' && data.targetCollection == 'friendships'
+          && exists(/databases/$(database)/documents/friendships/$(data.targetId))
+          && get(/databases/$(database)/documents/friendships/$(data.targetId)).data.status == 'accepted'
+          && get(/databases/$(database)/documents/friendships/$(data.targetId)).data.requestedBy == userId
+          && (
+            get(/databases/$(database)/documents/friendships/$(data.targetId)).data.userA == userId ||
+            get(/databases/$(database)/documents/friendships/$(data.targetId)).data.userB == userId
+          )) ||
+        (data.type == 'like' && data.targetCollection == 'posts'
+          && exists(/databases/$(database)/documents/posts/$(data.targetId))
+          && get(/databases/$(database)/documents/posts/$(data.targetId)).data.authorId == userId
+          && exists(/databases/$(database)/documents/posts/$(data.targetId)/likes/$(request.auth.uid))) ||
+        (data.type == 'comment' && data.targetCollection == 'posts'
+          && exists(/databases/$(database)/documents/posts/$(data.targetId))
+          && get(/databases/$(database)/documents/posts/$(data.targetId)).data.visibility == 'public'
+          && get(/databases/$(database)/documents/posts/$(data.targetId)).data.authorId == userId
+          && 'lastCommentId' in get(/databases/$(database)/documents/posts/$(data.targetId)).data
+          && get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId is string
+          && exists(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId))
+          && get(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId)).data.authorId == request.auth.uid) ||
+        (data.type == 'reply' && data.targetCollection == 'posts'
+          && exists(/databases/$(database)/documents/posts/$(data.targetId))
+          && get(/databases/$(database)/documents/posts/$(data.targetId)).data.visibility == 'public'
+          && 'lastCommentId' in get(/databases/$(database)/documents/posts/$(data.targetId)).data
+          && get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId is string
+          && exists(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId))
+          && get(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId)).data.authorId == request.auth.uid
+          && 'parentCommentId' in get(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId)).data
+          && get(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId)).data.parentCommentId is string
+          && exists(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId)).data.parentCommentId))
+          && get(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)/comments/$(get(/databases/$(database)/documents/posts/$(data.targetId)).data.lastCommentId)).data.parentCommentId)).data.authorId == userId) ||
+        (data.type == 'reaction' && data.targetCollection == 'posts'
+          && exists(/databases/$(database)/documents/posts/$(data.targetId))
+          && get(/databases/$(database)/documents/posts/$(data.targetId)).data.authorId == userId
+          && exists(/databases/$(database)/documents/posts/$(data.targetId)/reactions/$(request.auth.uid))) ||
+        (data.type == 'reaction' && data.targetCollection == 'statuses'
+          && exists(/databases/$(database)/documents/statuses/$(data.targetId))
+          && get(/databases/$(database)/documents/statuses/$(data.targetId)).data.expiresAt > request.time
+          && get(/databases/$(database)/documents/statuses/$(data.targetId)).data.authorId == userId
+          && exists(/databases/$(database)/documents/statuses/$(data.targetId)/reactions/$(request.auth.uid))) ||
+        (data.type == 'reaction' && data.targetCollection == 'chat_messages'
+          && exists(/databases/$(database)/documents/chat_messages/$(data.targetId))
+          && get(/databases/$(database)/documents/chat_messages/$(data.targetId)).data.senderId == userId
+          && exists(/databases/$(database)/documents/chat_messages/$(data.targetId)/reactions/$(request.auth.uid))) ||
+        (data.type == 'reaction' && data.targetCollection == 'live_sessions'
+          && exists(/databases/$(database)/documents/live_sessions/$(data.targetId))
+          && get(/databases/$(database)/documents/live_sessions/$(data.targetId)).data.hostId == userId
+          && exists(/databases/$(database)/documents/live_sessions/$(data.targetId)/reactions/$(request.auth.uid))) ||
+        (data.type == 'follow' && data.targetCollection == 'pages'
+          && exists(/databases/$(database)/documents/pages/$(data.targetId))
+          && get(/databases/$(database)/documents/pages/$(data.targetId)).data.ownerId == userId
+          && exists(/databases/$(database)/documents/pages/$(data.targetId)/followers/$(request.auth.uid))) ||
+        (data.type == 'live_started' && data.targetCollection == 'live_sessions'
+          && exists(/databases/$(database)/documents/live_sessions/$(data.targetId))
+          && get(/databases/$(database)/documents/live_sessions/$(data.targetId)).data.hostId == request.auth.uid
+          && (
+            (exists(/databases/$(database)/documents/friendships/$(userId + '__' + request.auth.uid))
+              && get(/databases/$(database)/documents/friendships/$(userId + '__' + request.auth.uid)).data.status == 'accepted') ||
+            (exists(/databases/$(database)/documents/friendships/$(request.auth.uid + '__' + userId))
+              && get(/databases/$(database)/documents/friendships/$(request.auth.uid + '__' + userId)).data.status == 'accepted')
+          )) ||
+        (data.type == 'stage_request' && data.targetCollection == 'live_sessions'
+          && exists(/databases/$(database)/documents/live_sessions/$(data.targetId))
+          && get(/databases/$(database)/documents/live_sessions/$(data.targetId)).data.hostId == userId
+          && exists(/databases/$(database)/documents/live_sessions/$(data.targetId)/participants/$(request.auth.uid))) ||
+        (data.type == 'stage_approved' && data.targetCollection == 'live_sessions'
+          && exists(/databases/$(database)/documents/live_sessions/$(data.targetId))
+          && get(/databases/$(database)/documents/live_sessions/$(data.targetId)).data.hostId == request.auth.uid
+          && exists(/databases/$(database)/documents/live_sessions/$(data.targetId)/participants/$(userId))) ||
+        (data.type == 'video_call' && data.targetCollection == 'video_rooms'
+          && exists(/databases/$(database)/documents/video_rooms/$(data.targetId))
+          && get(/databases/$(database)/documents/video_rooms/$(data.targetId)).data.hostId == request.auth.uid
+          && get(/databases/$(database)/documents/video_rooms/$(data.targetId)).data.calleeId == userId) ||
+        (data.type == 'homecell_invite' && data.targetCollection == 'homecells'
+          && isHomecellStaff(data.targetId, request.auth.uid)
+          && hasHomecellInvite(data.targetId, userId)) ||
+        (data.type == 'homecell_approved' && data.targetCollection == 'homecells'
+          && isHomecellStaff(data.targetId, request.auth.uid)
+          && isHomecellMember(data.targetId, userId)) ||
+        (data.type in ['homecell_meeting', 'homecell_live', 'homecell_announcement'] && data.targetCollection == 'homecells'
+          && isHomecellStaff(data.targetId, request.auth.uid)
+          && isHomecellMember(data.targetId, userId)) ||
+        (data.type in ['homecell_discussion', 'homecell_prayer_reply'] && data.targetCollection == 'homecells'
+          && isHomecellMember(data.targetId, request.auth.uid)
+          && isHomecellMember(data.targetId, userId))
+      );
+    }
+
+    // ================= HOMECELL HELPERS & VALIDATORS =================
+    function isHomecellMember(homecellId, uid) {
+      return isValidId(homecellId) && isValidId(uid)
+        && exists(/databases/$(database)/documents/homecells/$(homecellId)/members/$(uid));
+    }
+
+    function isHomecellStaff(homecellId, uid) {
+      return isHomecellMember(homecellId, uid)
+        && get(/databases/$(database)/documents/homecells/$(homecellId)/members/$(uid)).data.role in ['owner', 'leader', 'moderator'];
+    }
+
+    function isHomecellOwnerOrLeader(homecellId, uid) {
+      return (exists(/databases/$(database)/documents/homecells/$(homecellId))
+        && get(/databases/$(database)/documents/homecells/$(homecellId)).data.ownerId == uid)
+        || (isHomecellMember(homecellId, uid)
+        && get(/databases/$(database)/documents/homecells/$(homecellId)/members/$(uid)).data.role in ['owner', 'leader']);
+    }
+
+    function hasHomecellInvite(homecellId, uid) {
+      return isValidId(homecellId) && isValidId(uid)
+        && exists(/databases/$(database)/documents/homecells/$(homecellId)/requests/$(uid))
+        && get(/databases/$(database)/documents/homecells/$(homecellId)/requests/$(uid)).data.kind == 'invite'
+        && get(/databases/$(database)/documents/homecells/$(homecellId)/requests/$(uid)).data.status == 'pending';
+    }
+
+    function isValidHomecellRoom(data) {
+      return data.keys().hasAll([
+          'name', 'description', 'studyTopic', 'leaderId', 'leaderName',
+          'ownerId', 'ownerName', 'visibility', 'maxParticipants',
+          'nextMeetingAtMs', 'memberCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'description', 'studyTopic', 'leaderId', 'leaderName',
+          'ownerId', 'ownerName', 'imageUrl', 'visibility', 'maxParticipants',
+          'nextMeetingAtMs', 'nextMeetingTitle', 'memberCount',
+          'activeLiveSessionId', 'activeCallRoomId', 'lastModeratedUid', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.description is string && data.description.size() >= 4 && data.description.size() <= 600
+        && data.studyTopic is string && data.studyTopic.size() >= 2 && data.studyTopic.size() <= 140
+        && data.leaderId is string && isValidId(data.leaderId)
+        && data.leaderName is string && data.leaderName.size() >= 1 && data.leaderName.size() <= 80
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 450000))
+        && data.visibility in ['public', 'private']
+        && data.maxParticipants is int && data.maxParticipants >= 2 && data.maxParticipants <= 250
+        && data.nextMeetingAtMs is int && data.nextMeetingAtMs >= 0
+        && (!('nextMeetingTitle' in data) || (data.nextMeetingTitle is string && data.nextMeetingTitle.size() <= 120))
+        && data.memberCount is int && data.memberCount >= 1 && data.memberCount <= data.maxParticipants
+        && (!('activeLiveSessionId' in data) || isValidId(data.activeLiveSessionId))
+        && (!('activeCallRoomId' in data) || isValidId(data.activeCallRoomId))
+        && (!('lastModeratedUid' in data) || isValidId(data.lastModeratedUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHomecellMember(data, homecellId, userId) {
+      return data.keys().hasAll(['homecellId', 'userId', 'displayName', 'initials', 'role', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['homecellId', 'userId', 'displayName', 'initials', 'photoUrl', 'role', 'joinedAt', 'updatedAt'])
+        && data.homecellId is string && data.homecellId == homecellId && isValidId(data.homecellId)
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.role in ['owner', 'leader', 'moderator', 'member']
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHomecellJoinRequest(data, homecellId, userId) {
+      return data.keys().hasAll(['homecellId', 'userId', 'displayName', 'initials', 'kind', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['homecellId', 'userId', 'displayName', 'initials', 'photoUrl', 'kind', 'invitedBy', 'invitedByName', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.homecellId is string && data.homecellId == homecellId && isValidId(data.homecellId)
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.kind in ['request', 'invite']
+        && (!('invitedBy' in data) || isValidId(data.invitedBy))
+        && (!('invitedByName' in data) || (data.invitedByName is string && data.invitedByName.size() <= 80))
+        && data.message is string && data.message.size() <= 300
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHomecellMeeting(data, homecellId) {
+      return data.keys().hasAll(['homecellId', 'title', 'topic', 'scheduledAtMs', 'meetingMode', 'createdBy', 'createdByName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['homecellId', 'title', 'topic', 'scheduledAtMs', 'meetingMode', 'announcementNote', 'createdBy', 'createdByName', 'status', 'linkedRoomId', 'createdAt', 'updatedAt'])
+        && data.homecellId is string && data.homecellId == homecellId && isValidId(data.homecellId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 140
+        && data.scheduledAtMs is int && data.scheduledAtMs > 0
+        && data.meetingMode in ['live_stream', 'group_video', 'audio_only']
+        && (!('announcementNote' in data) || (data.announcementNote is string && data.announcementNote.size() <= 400))
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.status in ['scheduled', 'live', 'ended']
+        && (!('linkedRoomId' in data) || isValidId(data.linkedRoomId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHomecellDiscussion(data, homecellId) {
+      return data.keys().hasAll(['homecellId', 'authorId', 'authorName', 'authorInitials', 'category', 'text', 'createdAt'])
+        && data.keys().hasOnly(['homecellId', 'authorId', 'authorName', 'authorInitials', 'authorPhotoUrl', 'category', 'verseRef', 'parentPostId', 'replyToAuthorName', 'text', 'createdAt'])
+        && data.homecellId is string && data.homecellId == homecellId && isValidId(data.homecellId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 4
+        && (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 500))
+        && data.category in ['verse', 'question', 'testimony', 'study_note', 'encouragement', 'prayer_note']
+        && (!('verseRef' in data) || (data.verseRef is string && data.verseRef.size() <= 80))
+        && (!('parentPostId' in data) || isValidId(data.parentPostId))
+        && (!('replyToAuthorName' in data) || (data.replyToAuthorName is string && data.replyToAuthorName.size() <= 80))
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHomecellPrayer(data, homecellId) {
+      return data.keys().hasAll(['homecellId', 'authorId', 'authorName', 'authorInitials', 'category', 'title', 'text', 'isPrivate', 'isAnswered', 'supportCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['homecellId', 'authorId', 'authorName', 'authorInitials', 'authorPhotoUrl', 'category', 'title', 'text', 'isPrivate', 'isAnswered', 'answeredNote', 'supportCount', 'createdAt', 'updatedAt'])
+        && data.homecellId is string && data.homecellId == homecellId && isValidId(data.homecellId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 4
+        && (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 500))
+        && data.category in ['prayer_request', 'testimony', 'praise_report']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.text is string && data.text.size() >= 3 && data.text.size() <= 1500
+        && data.isPrivate is bool
+        && data.isAnswered is bool
+        && (!('answeredNote' in data) || (data.answeredNote is string && data.answeredNote.size() <= 400))
+        && data.supportCount is int && data.supportCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHomecellPrayerSupporter(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'createdAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHomecellPrayerComment(data, prayerId) {
+      return data.keys().hasAll(['prayerId', 'authorId', 'authorName', 'authorInitials', 'text', 'createdAt'])
+        && data.keys().hasOnly(['prayerId', 'authorId', 'authorName', 'authorInitials', 'text', 'createdAt'])
+        && data.prayerId is string && data.prayerId == prayerId && isValidId(data.prayerId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 4
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBibleNote(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'reference', 'bookName', 'chapter', 'verse',
+          'verseText', 'noteText', 'bookmarked', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'reference', 'bookName', 'chapter', 'verse',
+          'verseText', 'noteText', 'highlightColor', 'bookmarked', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 80
+        && data.bookName is string && data.bookName.size() >= 1 && data.bookName.size() <= 40
+        && data.chapter is int && data.chapter >= 1 && data.chapter <= 150
+        && data.verse is int && data.verse >= 1 && data.verse <= 200
+        && data.verseText is string && data.verseText.size() >= 1 && data.verseText.size() <= 1000
+        && data.noteText is string && data.noteText.size() <= 1500
+        && (!('highlightColor' in data) || data.highlightColor in ['gold', 'blue', 'emerald', 'rose'])
+        && data.bookmarked is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBibleProgress(data, userId) {
+      return data.keys().hasAll(['userId', 'itemType', 'itemKey', 'label', 'completed', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'itemType', 'itemKey', 'label', 'completed', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.itemType in ['chapter', 'plan_day', 'study_lesson']
+        && data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 120
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 160
+        && data.completed is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBibleStudy(data) {
+      return data.keys().hasAll([
+          'authorId', 'authorName', 'authorInitials', 'title', 'passageRef',
+          'book', 'chapter', 'category', 'summary', 'questions', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'authorName', 'authorInitials', 'title', 'passageRef',
+          'book', 'chapter', 'category', 'summary', 'questions', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 4
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.passageRef is string && data.passageRef.size() >= 2 && data.passageRef.size() <= 80
+        && data.book is string && data.book.size() >= 2 && data.book.size() <= 40
+        && data.chapter is int && data.chapter >= 1 && data.chapter <= 150
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+        && data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 1200
+        && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 10 && data.questions[0] is string
+        && data.visibility == 'public'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBibleStudyDiscussion(data, studyId) {
+      return data.keys().hasAll(['studyId', 'authorId', 'authorName', 'authorInitials', 'text', 'createdAt'])
+        && data.keys().hasOnly(['studyId', 'authorId', 'authorName', 'authorInitials', 'text', 'createdAt'])
+        && data.studyId is string && data.studyId == studyId && isValidId(data.studyId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorInitials is string && data.authorInitials.size() >= 1 && data.authorInitials.size() <= 4
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 600
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBibleTriviaQuestion(data) {
+      return data.keys().hasAll([
+          'authorId', 'authorName', 'category', 'difficulty', 'question',
+          'options', 'correctIndex', 'reference', 'book', 'chapter', 'explanation', 'visibility', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'authorName', 'category', 'difficulty', 'question',
+          'options', 'correctIndex', 'reference', 'book', 'chapter', 'explanation', 'visibility', 'createdAt'
+        ])
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.category in ['Old Testament', 'Gospels & Jesus', 'Prophets & Kings', 'Parables & Miracles', 'Apostles & Epistles']
+        && data.difficulty in ['Easy', 'Medium', 'Hard']
+        && data.question is string && data.question.size() >= 8 && data.question.size() <= 320
+        && data.options is list && data.options.size() == 4
+        && data.options[0] is string && data.options[1] is string && data.options[2] is string && data.options[3] is string
+        && data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 3
+        && data.reference is string && data.reference.size() >= 2 && data.reference.size() <= 80
+        && data.book is string && data.book.size() >= 2 && data.book.size() <= 40
+        && data.chapter is int && data.chapter >= 1 && data.chapter <= 150
+        && data.explanation is string && data.explanation.size() >= 5 && data.explanation.size() <= 400
+        && data.visibility == 'public'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBibleTriviaScore(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userInitials', 'category', 'difficulty',
+          'score', 'totalQuestions', 'streakBest', 'visibility', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'userName', 'userInitials', 'category', 'difficulty',
+          'score', 'totalQuestions', 'streakBest', 'visibility', 'createdAt'
+        ])
+        && data.userId is string && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && data.userInitials is string && data.userInitials.size() >= 1 && data.userInitials.size() <= 4
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.difficulty is string && data.difficulty.size() >= 1 && data.difficulty.size() <= 30
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 50
+        && data.score is int && data.score >= 0 && data.score <= data.totalQuestions
+        && data.streakBest is int && data.streakBest >= 0 && data.streakBest <= data.totalQuestions
+        && data.visibility == 'public'
+        && data.createdAt is timestamp;
+    }
+
+    // ================= COLLECTION RULES =================
+
+    // Private User Profiles (PII Isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Owner-only Privacy & Leak Detection Alerts
+      match /privacy_alerts/{alertId} {
+        allow get: if isValidId(userId) && isValidId(alertId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(alertId)
+          && isOwner(userId)
+          && isValidPrivacyAlert(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(alertId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Recipient-only Social Notifications
+      match /notifications/{notificationId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && resource.data.recipientId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(notificationId)
+          && isValidUserNotification(incoming(), userId)
+          && incoming().recipientId == userId
+          && incoming().actorId == request.auth.uid
+          && incoming().actorId != userId
+          && incoming().read == false
+          && incoming().createdAt == request.time
+          && (
+            exists(/databases/$(database)/documents/users/$(userId)) ||
+            exists(/databases/$(database)/documents/public_profiles/$(userId))
+          )
+          && isValidNotificationContext(incoming(), userId);
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(notificationId)
+          && (isOwner(userId) || isAdmin())
+          && isValidUserNotification(incoming(), userId)
+          && incoming().recipientId == existing().recipientId
+          && incoming().actorId == existing().actorId
+          && incoming().type == existing().type
+          && incoming().targetCollection == existing().targetCollection
+          && incoming().targetId == existing().targetId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          && incoming().read == true;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Owner-only Personal Bible Notes, Highlights & Bookmarks
+      match /bible_notes/{noteId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(noteId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(noteId)
+          && isOwner(userId)
+          && isValidBibleNote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(noteId)
+          && (isOwner(userId) || isAdmin())
+          && isValidBibleNote(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['reference', 'bookName', 'chapter', 'verse', 'verseText', 'noteText', 'highlightColor', 'bookmarked', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(noteId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Owner-only Bible Reading Plans & Study Progress
+      match /bible_progress/{progressId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(progressId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(progressId)
+          && isOwner(userId)
+          && isValidBibleProgress(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(progressId)
+          && (isOwner(userId) || isAdmin())
+          && isValidBibleProgress(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().itemType == existing().itemType
+          && incoming().itemKey == existing().itemKey
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'completed', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(progressId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Admin registry
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Public Discoverable Profiles (No PII)
+    match /public_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (resource == null || existing().visibility == 'public' || isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'initials', 'city', 'bio', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Social Graph Friendships & Requests
+    match /friendships/{pairId} {
+      allow get: if isSignedIn() && isValidId(pairId) && (
+        resource == null ||
+        existing().userA == request.auth.uid ||
+        existing().userB == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userA == request.auth.uid ||
+        resource.data.userB == request.auth.uid
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(pairId)
+        && isValidFriendship(incoming(), pairId)
+        && (incoming().userA == request.auth.uid || incoming().userB == request.auth.uid)
+        && incoming().requestedBy == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/public_profiles/$(incoming().userA))
+        && exists(/databases/$(database)/documents/public_profiles/$(incoming().userB));
+      allow update: if isVerifiedUser()
+        && isValidId(pairId)
+        && isValidFriendship(incoming(), pairId)
+        && (existing().userA == request.auth.uid || existing().userB == request.auth.uid)
+        && existing().status == 'pending'
+        && incoming().status == 'accepted'
+        && existing().requestedBy != request.auth.uid
+        && incoming().userA == existing().userA
+        && incoming().userB == existing().userB
+        && incoming().requestedBy == existing().requestedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isVerifiedUser()
+        && isValidId(pairId)
+        && (existing().userA == request.auth.uid || existing().userB == request.auth.uid || isAdmin());
+    }
+
+    // 24h Statuses
+    match /statuses/{statusId} {
+      allow get: if isSignedIn() && isValidId(statusId) && (
+        resource == null ||
+        (existing().visibility == 'public' && (
+          existing().expiresAt > request.time ||
+          existing().authorId == request.auth.uid ||
+          isAdmin()
+        ))
+      );
+      allow list: if isSignedIn() && resource.data.visibility == 'public' && resource.data.expiresAt > request.time;
+      allow create: if isVerifiedUser()
+        && isValidId(statusId)
+        && isValidStatus(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(25, 'h');
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(statusId) && (existing().authorId == request.auth.uid || isAdmin());
+
+      match /reactions/{userId} {
+        allow get: if isSignedIn() && isValidId(statusId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/statuses/$(statusId))
+          && (
+            get(/databases/$(database)/documents/statuses/$(statusId)).data.expiresAt > request.time ||
+            get(/databases/$(database)/documents/statuses/$(statusId)).data.authorId == request.auth.uid ||
+            isAdmin()
+          );
+        allow list: if isSignedIn() && resource.data.targetId == statusId
+          && exists(/databases/$(database)/documents/statuses/$(statusId))
+          && get(/databases/$(database)/documents/statuses/$(statusId)).data.expiresAt > request.time;
+        allow create: if isVerifiedUser()
+          && isValidId(statusId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidReaction(incoming(), statusId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/statuses/$(statusId))
+          && get(/databases/$(database)/documents/statuses/$(statusId)).data.expiresAt > request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(statusId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidReaction(incoming(), statusId, userId)
+          && incoming().userId == existing().userId
+          && incoming().targetId == existing().targetId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['reaction', 'updatedAt'])
+          && exists(/databases/$(database)/documents/statuses/$(statusId))
+          && get(/databases/$(database)/documents/statuses/$(statusId)).data.expiresAt > request.time;
+        allow delete: if isVerifiedUser()
+          && isValidId(statusId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/statuses/$(statusId))
+          && (userId == request.auth.uid || get(/databases/$(database)/documents/statuses/$(statusId)).data.authorId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Social Feed Posts (Immediate + Scheduled)
+    match /posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId) && (
+        resource == null ||
+        existing().visibility == 'public' ||
+        existing().authorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (resource.data.visibility == 'public' || resource.data.authorId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().authorId == request.auth.uid
+        && (incoming().verified == false || isAdmin())
+        && incoming().likesCount == 0
+        && incoming().commentsCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().visibility == 'public' && !('scheduledAt' in incoming())) ||
+          (incoming().visibility == 'scheduled' && 'scheduledAt' in incoming() && incoming().scheduledAt > request.time)
+        );
+      allow update: if isVerifiedUser() && isValidId(postId) && isValidPost(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().verified == existing().verified
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().authorId == request.auth.uid
+            && existing().visibility == 'scheduled'
+            && incoming().visibility in ['public', 'scheduled']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'imageData', 'scheduledAt', 'visibility', 'updatedAt'])) ||
+          (existing().authorId == request.auth.uid
+            && incoming().visibility == existing().visibility
+            && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'imageData', 'updatedAt'])) ||
+          (existing().visibility == 'public'
+            && incoming().visibility == existing().visibility
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) && (
+            (incoming().likesCount == existing().likesCount + 1
+              && !exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))
+              && existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))) ||
+            (incoming().likesCount == existing().likesCount - 1
+              && exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))
+              && !existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid)))
+          )) ||
+          (existing().visibility == 'public'
+            && incoming().visibility == existing().visibility
+            && incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'lastCommentId', 'updatedAt'])
+            && 'lastCommentId' in incoming()
+            && isValidId(incoming().lastCommentId)
+            && (
+              (incoming().commentsCount == existing().commentsCount + 1
+                && !exists(/databases/$(database)/documents/posts/$(postId)/comments/$(incoming().lastCommentId))
+                && existsAfter(/databases/$(database)/documents/posts/$(postId)/comments/$(incoming().lastCommentId))) ||
+              (existing().commentsCount > 0
+                && incoming().commentsCount == existing().commentsCount - 1
+                && exists(/databases/$(database)/documents/posts/$(postId)/comments/$(incoming().lastCommentId))
+                && !existsAfter(/databases/$(database)/documents/posts/$(postId)/comments/$(incoming().lastCommentId)))
+            ))
+        );
+      allow delete: if isVerifiedUser() && isValidId(postId) && (existing().authorId == request.auth.uid || isAdmin());
+
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(userId) && exists(/databases/$(database)/documents/posts/$(postId)) && (
+          get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(postId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidPostLike(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && (
+            get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+            get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
+          );
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(postId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && (userId == request.auth.uid || get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid || isAdmin());
+      }
+
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(commentId) && exists(/databases/$(database)/documents/posts/$(postId)) && (
+          get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.postId == postId && (
+          get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(postId) && isValidId(commentId)
+          && isValidPostComment(incoming(), postId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && (
+            get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+            get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
+          )
+          && (!('parentCommentId' in incoming()) || exists(/databases/$(database)/documents/posts/$(postId)/comments/$(incoming().parentCommentId)));
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(postId) && isValidId(commentId)
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && (existing().authorId == request.auth.uid || get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid || isAdmin());
+      }
+
+      match /reactions/{userId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(userId) && exists(/databases/$(database)/documents/posts/$(postId)) && (
+          get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.targetId == postId && (
+          get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(postId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidReaction(incoming(), postId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && (
+            get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+            get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(postId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidReaction(incoming(), postId, userId)
+          && incoming().userId == existing().userId
+          && incoming().targetId == existing().targetId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['reaction', 'updatedAt'])
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && (
+            get(/databases/$(database)/documents/posts/$(postId)).data.visibility == 'public' ||
+            get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(postId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && (userId == request.auth.uid || get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Creator & Community Pages
+    match /pages/{pageId} {
+      allow get: if isSignedIn() && isValidId(pageId) && (
+        resource == null ||
+        existing().visibility == 'public' ||
+        existing().ownerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+      allow create: if isVerifiedUser()
+        && isValidId(pageId)
+        && isValidPage(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().followersCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(pageId) && isValidPage(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'description', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt']) && (
+            (incoming().followersCount == existing().followersCount + 1
+              && !exists(/databases/$(database)/documents/pages/$(pageId)/followers/$(request.auth.uid))
+              && existsAfter(/databases/$(database)/documents/pages/$(pageId)/followers/$(request.auth.uid))) ||
+            (incoming().followersCount == existing().followersCount - 1
+              && exists(/databases/$(database)/documents/pages/$(pageId)/followers/$(request.auth.uid))
+              && !existsAfter(/databases/$(database)/documents/pages/$(pageId)/followers/$(request.auth.uid)))
+          ))
+        );
+      allow delete: if isVerifiedUser() && isValidId(pageId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /followers/{userId} {
+        allow get: if isSignedIn() && isValidId(pageId) && isValidId(userId) && exists(/databases/$(database)/documents/pages/$(pageId));
+        allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(pageId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidPageFollower(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/pages/$(pageId));
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(pageId) && isValidId(userId)
+          && userId == request.auth.uid
+          && exists(/databases/$(database)/documents/pages/$(pageId));
+      }
+    }
+
+    // Social Lounge Chat Messages
+    match /chat_messages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && (
+        resource == null ||
+        existing().visibility == 'public' ||
+        existing().senderId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+      allow create: if isVerifiedUser()
+        && isValidId(messageId)
+        && isValidChatMessage(incoming())
+        && incoming().senderId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(messageId) && (existing().senderId == request.auth.uid || isAdmin());
+
+      match /reactions/{userId} {
+        allow get: if isSignedIn() && isValidId(messageId) && isValidId(userId) && exists(/databases/$(database)/documents/chat_messages/$(messageId));
+        allow list: if isSignedIn() && resource.data.targetId == messageId;
+        allow create: if isVerifiedUser()
+          && isValidId(messageId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidReaction(incoming(), messageId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/chat_messages/$(messageId));
+        allow update: if isVerifiedUser()
+          && isValidId(messageId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidReaction(incoming(), messageId, userId)
+          && incoming().userId == existing().userId
+          && incoming().targetId == existing().targetId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['reaction', 'updatedAt'])
+          && exists(/databases/$(database)/documents/chat_messages/$(messageId));
+        allow delete: if isVerifiedUser()
+          && isValidId(messageId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/chat_messages/$(messageId))
+          && (userId == request.auth.uid || get(/databases/$(database)/documents/chat_messages/$(messageId)).data.senderId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Live Broadcasts (Go Live with Spectators & Participants, plus Homecell Live Bible Sessions)
+    match /live_sessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && (
+        resource == null ||
+        existing().visibility == 'public' ||
+        ('homecellId' in existing() && isHomecellMember(existing().homecellId, request.auth.uid)) ||
+        existing().hostId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.visibility == 'public' ||
+        ('homecellId' in resource.data && isHomecellMember(resource.data.homecellId, request.auth.uid)) ||
+        resource.data.hostId == request.auth.uid
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidLiveSession(incoming())
+        && incoming().hostId == request.auth.uid
+        && incoming().status == 'live'
+        && incoming().spectatorCount == 0
+        && incoming().participantCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('homecellId' in incoming()) || isHomecellStaff(incoming().homecellId, request.auth.uid) || isAdmin());
+      allow update: if isVerifiedUser() && isValidId(sessionId) && isValidLiveSession(incoming())
+        && incoming().hostId == existing().hostId
+        && incoming().visibility == existing().visibility
+        && ((!('homecellId' in existing()) && !('homecellId' in incoming())) || ('homecellId' in existing() && 'homecellId' in incoming() && incoming().homecellId == existing().homecellId))
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().status == 'live' && (
+              // Host or Homecell staff ending broadcast
+              ((existing().hostId == request.auth.uid || ('homecellId' in existing() && isHomecellStaff(existing().homecellId, request.auth.uid)))
+                && incoming().status == 'ended'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              // Host updating title/topic/sermonNotes
+              ((existing().hostId == request.auth.uid || ('homecellId' in existing() && isHomecellStaff(existing().homecellId, request.auth.uid)))
+                && incoming().status == 'live'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'topic', 'sermonNotes', 'updatedAt'])) ||
+              // Atomic spectator/participant count synchronization linked to caller participant doc changes
+              (incoming().status == 'live'
+                && (existing().visibility == 'public' || ('homecellId' in existing() && isHomecellMember(existing().homecellId, request.auth.uid)))
+                && incoming().diff(existing()).affectedKeys().hasOnly(['spectatorCount', 'participantCount', 'updatedAt'])
+                && (
+                  // Joining as spectator atomically creates caller participant doc with role == 'spectator'
+                  (incoming().spectatorCount == existing().spectatorCount + 1
+                    && incoming().participantCount == existing().participantCount
+                    && !exists(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid))
+                    && existsAfter(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid))
+                    && getAfter(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid)).data.role == 'spectator') ||
+                  // Leaving as spectator/requested atomically removes caller participant doc
+                  (existing().spectatorCount > 0
+                    && incoming().spectatorCount == existing().spectatorCount - 1
+                    && incoming().participantCount == existing().participantCount
+                    && exists(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid))
+                    && get(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid)).data.role in ['spectator', 'requested']
+                    && !existsAfter(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid))) ||
+                  // Leaving on-stage participant atomically removes caller participant doc
+                  (existing().participantCount > 1
+                    && incoming().participantCount == existing().participantCount - 1
+                    && incoming().spectatorCount == existing().spectatorCount
+                    && exists(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid))
+                    && get(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid)).data.role == 'participant'
+                    && !existsAfter(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid))) ||
+                  // Self stepping down from on-stage participant to spectator
+                  (existing().participantCount > 1
+                    && incoming().participantCount == existing().participantCount - 1
+                    && incoming().spectatorCount == existing().spectatorCount + 1
+                    && exists(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid))
+                    && get(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid)).data.role == 'participant'
+                    && getAfter(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(request.auth.uid)).data.role == 'spectator')
+                )) ||
+              // Host or Homecell staff promoting, demoting, or removing a participant atomically via lastModeratedUid
+              (incoming().status == 'live'
+                && (existing().hostId == request.auth.uid || ('homecellId' in existing() && isHomecellStaff(existing().homecellId, request.auth.uid)))
+                && incoming().diff(existing()).affectedKeys().hasOnly(['spectatorCount', 'participantCount', 'lastModeratedUid', 'updatedAt'])
+                && 'lastModeratedUid' in incoming()
+                && incoming().lastModeratedUid != existing().hostId
+                && exists(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(incoming().lastModeratedUid))
+                && (
+                  (incoming().participantCount == existing().participantCount + 1
+                    && ((existing().spectatorCount > 0 && incoming().spectatorCount == existing().spectatorCount - 1) || (existing().spectatorCount == 0 && incoming().spectatorCount == 0))
+                    && get(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(incoming().lastModeratedUid)).data.role in ['spectator', 'requested']
+                    && getAfter(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(incoming().lastModeratedUid)).data.role == 'participant') ||
+                  (existing().participantCount > 1
+                    && incoming().participantCount == existing().participantCount - 1
+                    && incoming().spectatorCount == existing().spectatorCount + 1
+                    && get(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(incoming().lastModeratedUid)).data.role == 'participant'
+                    && getAfter(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(incoming().lastModeratedUid)).data.role == 'spectator') ||
+                  (existing().participantCount > 1
+                    && incoming().participantCount == existing().participantCount - 1
+                    && incoming().spectatorCount == existing().spectatorCount
+                    && get(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(incoming().lastModeratedUid)).data.role == 'participant'
+                    && !existsAfter(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(incoming().lastModeratedUid))) ||
+                  (existing().spectatorCount > 0
+                    && incoming().spectatorCount == existing().spectatorCount - 1
+                    && incoming().participantCount == existing().participantCount
+                    && get(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(incoming().lastModeratedUid)).data.role in ['spectator', 'requested']
+                    && !existsAfter(/databases/$(database)/documents/live_sessions/$(sessionId)/participants/$(incoming().lastModeratedUid)))
+                ))
+            )
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(sessionId) && (
+        existing().hostId == request.auth.uid ||
+        ('homecellId' in existing() && isHomecellOwnerOrLeader(existing().homecellId, request.auth.uid)) ||
+        isAdmin()
+      );
+
+      match /participants/{userId} {
+        allow get: if isSignedIn() && isValidId(sessionId) && isValidId(userId) && exists(/databases/$(database)/documents/live_sessions/$(sessionId)) && (
+          get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+          ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid)) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.sessionId == sessionId && exists(/databases/$(database)/documents/live_sessions/$(sessionId)) && (
+          get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+          ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid)) ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(sessionId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidLiveParticipant(incoming(), sessionId, userId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (exists(/databases/$(database)/documents/live_sessions/$(sessionId))
+              && get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.status == 'live'
+              && (
+                get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+                ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+                  isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid))
+              )
+              && (
+                (incoming().role == 'host' && get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.hostId == request.auth.uid) ||
+                incoming().role == 'spectator'
+              )) ||
+            (!exists(/databases/$(database)/documents/live_sessions/$(sessionId))
+              && incoming().role == 'host'
+              && existsAfter(/databases/$(database)/documents/live_sessions/$(sessionId))
+              && getAfter(/databases/$(database)/documents/live_sessions/$(sessionId)).data.status == 'live'
+              && getAfter(/databases/$(database)/documents/live_sessions/$(sessionId)).data.hostId == request.auth.uid
+              && (
+                getAfter(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+                ('homecellId' in getAfter(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+                  (isHomecellStaff(getAfter(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid) || isAdmin()))
+              ))
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(sessionId) && isValidId(userId)
+          && isValidLiveParticipant(incoming(), sessionId, userId)
+          && incoming().sessionId == existing().sessionId
+          && incoming().userId == existing().userId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/live_sessions/$(sessionId))
+          && get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.status == 'live'
+          && (
+            isAdmin() ||
+            // Tier 1: Participant updates own mic/cam or requests stage / steps down to spectator
+            (userId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'camOn', 'micOn', 'updatedAt'])
+              && (incoming().role in ['host', 'participant'] || (incoming().camOn == false && incoming().micOn == false))
+              && (
+                incoming().role == existing().role ||
+                (existing().role == 'spectator' && incoming().role == 'requested') ||
+                (existing().role in ['requested', 'participant'] && incoming().role == 'spectator')
+              )) ||
+            // Tier 2: Session Host or Homecell staff promotes, demotes (clearing mic/cam), or mutes a participant
+            ((get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.hostId == request.auth.uid ||
+              ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+                isHomecellStaff(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid)))
+              && (
+                (incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+                  && existing().role in ['spectator', 'requested']
+                  && incoming().role == 'participant') ||
+                (incoming().diff(existing()).affectedKeys().hasOnly(['role', 'camOn', 'micOn', 'updatedAt'])
+                  && existing().role in ['requested', 'participant']
+                  && incoming().role == 'spectator'
+                  && incoming().camOn == false
+                  && incoming().micOn == false) ||
+                (incoming().diff(existing()).affectedKeys().hasOnly(['micOn', 'updatedAt'])
+                  && incoming().role == existing().role
+                  && incoming().micOn == false)
+              ))
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(sessionId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/live_sessions/$(sessionId))
+          && (
+            userId == request.auth.uid ||
+            get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.hostId == request.auth.uid ||
+            ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+              isHomecellStaff(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid)) ||
+            isAdmin()
+          );
+      }
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(sessionId) && isValidId(messageId) && exists(/databases/$(database)/documents/live_sessions/$(sessionId)) && (
+          get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+          ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid)) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.sessionId == sessionId && exists(/databases/$(database)/documents/live_sessions/$(sessionId)) && (
+          get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+          ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid)) ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(sessionId) && isValidId(messageId)
+          && isValidLiveSessionMessage(incoming(), sessionId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/live_sessions/$(sessionId))
+          && get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.status == 'live'
+          && (
+            get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+            ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+              isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid))
+          );
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(sessionId) && isValidId(messageId)
+          && exists(/databases/$(database)/documents/live_sessions/$(sessionId))
+          && (
+            existing().senderId == request.auth.uid ||
+            get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.hostId == request.auth.uid ||
+            ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+              isHomecellStaff(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid)) ||
+            isAdmin()
+          );
+      }
+
+      match /reactions/{userId} {
+        allow get: if isSignedIn() && isValidId(sessionId) && isValidId(userId) && exists(/databases/$(database)/documents/live_sessions/$(sessionId)) && (
+          get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+          ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid)) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.targetId == sessionId && exists(/databases/$(database)/documents/live_sessions/$(sessionId)) && (
+          get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+          ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid)) ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(sessionId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidReaction(incoming(), sessionId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/live_sessions/$(sessionId))
+          && get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.status == 'live'
+          && (
+            get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+            ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+              isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid))
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(sessionId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidReaction(incoming(), sessionId, userId)
+          && incoming().userId == existing().userId
+          && incoming().targetId == existing().targetId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['reaction', 'updatedAt'])
+          && exists(/databases/$(database)/documents/live_sessions/$(sessionId))
+          && get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.status == 'live'
+          && (
+            get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.visibility == 'public' ||
+            ('homecellId' in get(/databases/$(database)/documents/live_sessions/$(sessionId)).data &&
+              isHomecellMember(get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.homecellId, request.auth.uid))
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(sessionId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/live_sessions/$(sessionId))
+          && (userId == request.auth.uid || get(/databases/$(database)/documents/live_sessions/$(sessionId)).data.hostId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Video Chat Rooms, Homecell Group Calls & Direct 1-on-1 Video Calls
+    match /video_rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId) && (
+        resource == null ||
+        existing().visibility == 'public' ||
+        existing().hostId == request.auth.uid ||
+        ('calleeId' in existing() && existing().calleeId == request.auth.uid) ||
+        ('homecellId' in existing() && isHomecellMember(existing().homecellId, request.auth.uid)) ||
+        (existing().roomType != 'direct_call' && isAdmin())
+      );
+      allow list: if isSignedIn() && (
+        resource.data.visibility == 'public' ||
+        resource.data.hostId == request.auth.uid ||
+        ('calleeId' in resource.data && resource.data.calleeId == request.auth.uid) ||
+        ('homecellId' in resource.data && isHomecellMember(resource.data.homecellId, request.auth.uid))
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidVideoRoom(incoming())
+        && incoming().hostId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().participantCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('homecellId' in incoming()) || isHomecellMember(incoming().homecellId, request.auth.uid));
+      allow update: if isVerifiedUser() && isValidId(roomId) && isValidVideoRoom(incoming())
+        && incoming().hostId == existing().hostId
+        && incoming().roomType == existing().roomType
+        && incoming().visibility == existing().visibility
+        && ((!('calleeId' in existing()) && !('calleeId' in incoming())) || ('calleeId' in existing() && 'calleeId' in incoming() && incoming().calleeId == existing().calleeId))
+        && ((!('homecellId' in existing()) && !('homecellId' in incoming())) || ('homecellId' in existing() && 'homecellId' in incoming() && incoming().homecellId == existing().homecellId))
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().status == 'active' && (
+              // Host, Callee, or Homecell Staff ends room/call
+              ((existing().hostId == request.auth.uid ||
+                ('calleeId' in existing() && existing().calleeId == request.auth.uid) ||
+                ('homecellId' in existing() && isHomecellStaff(existing().homecellId, request.auth.uid)))
+                && incoming().status == 'ended'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              // Atomic room participantCount update linked to caller participant join/leave OR host/staff kick
+              ((existing().visibility == 'public' ||
+                existing().hostId == request.auth.uid ||
+                ('calleeId' in existing() && existing().calleeId == request.auth.uid) ||
+                ('homecellId' in existing() && isHomecellMember(existing().homecellId, request.auth.uid)))
+                && incoming().status == 'active'
+                && (
+                  (incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'updatedAt']) && (
+                    (incoming().participantCount == existing().participantCount + 1
+                      && !exists(/databases/$(database)/documents/video_rooms/$(roomId)/participants/$(request.auth.uid))
+                      && existsAfter(/databases/$(database)/documents/video_rooms/$(roomId)/participants/$(request.auth.uid))) ||
+                    (existing().participantCount > 0
+                      && incoming().participantCount == existing().participantCount - 1
+                      && exists(/databases/$(database)/documents/video_rooms/$(roomId)/participants/$(request.auth.uid))
+                      && !existsAfter(/databases/$(database)/documents/video_rooms/$(roomId)/participants/$(request.auth.uid)))
+                  )) ||
+                  ((existing().hostId == request.auth.uid ||
+                    ('homecellId' in existing() && isHomecellStaff(existing().homecellId, request.auth.uid)))
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'lastModeratedUid', 'updatedAt'])
+                    && 'lastModeratedUid' in incoming()
+                    && incoming().lastModeratedUid != existing().hostId
+                    && existing().participantCount > 1
+                    && incoming().participantCount == existing().participantCount - 1
+                    && exists(/databases/$(database)/documents/video_rooms/$(roomId)/participants/$(incoming().lastModeratedUid))
+                    && !existsAfter(/databases/$(database)/documents/video_rooms/$(roomId)/participants/$(incoming().lastModeratedUid)))
+                ))
+            )
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(roomId) && (
+        existing().hostId == request.auth.uid ||
+        ('homecellId' in existing() && isHomecellOwnerOrLeader(existing().homecellId, request.auth.uid)) ||
+        isAdmin()
+      );
+
+      match /participants/{userId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(userId) && exists(/databases/$(database)/documents/video_rooms/$(roomId)) && (
+          get(/databases/$(database)/documents/video_rooms/$(roomId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid ||
+          ('calleeId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+            get(/databases/$(database)/documents/video_rooms/$(roomId)).data.calleeId == request.auth.uid) ||
+          ('homecellId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid)) ||
+          (get(/databases/$(database)/documents/video_rooms/$(roomId)).data.roomType != 'direct_call' && isAdmin())
+        );
+        allow list: if isSignedIn() && resource.data.roomId == roomId && exists(/databases/$(database)/documents/video_rooms/$(roomId)) && (
+          get(/databases/$(database)/documents/video_rooms/$(roomId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid ||
+          ('calleeId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+            get(/databases/$(database)/documents/video_rooms/$(roomId)).data.calleeId == request.auth.uid) ||
+          ('homecellId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid)) ||
+          (get(/databases/$(database)/documents/video_rooms/$(roomId)).data.roomType != 'direct_call' && isAdmin())
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(roomId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidVideoRoomParticipant(incoming(), roomId, userId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (exists(/databases/$(database)/documents/video_rooms/$(roomId))
+              && get(/databases/$(database)/documents/video_rooms/$(roomId)).data.status == 'active'
+              && (
+                get(/databases/$(database)/documents/video_rooms/$(roomId)).data.visibility == 'public' ||
+                get(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid ||
+                ('calleeId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+                  get(/databases/$(database)/documents/video_rooms/$(roomId)).data.calleeId == request.auth.uid) ||
+                ('homecellId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+                  isHomecellMember(get(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid))
+              )) ||
+            (!exists(/databases/$(database)/documents/video_rooms/$(roomId))
+              && existsAfter(/databases/$(database)/documents/video_rooms/$(roomId))
+              && getAfter(/databases/$(database)/documents/video_rooms/$(roomId)).data.status == 'active'
+              && getAfter(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid
+              && (
+                getAfter(/databases/$(database)/documents/video_rooms/$(roomId)).data.visibility == 'public' ||
+                !('homecellId' in getAfter(/databases/$(database)/documents/video_rooms/$(roomId)).data) ||
+                isHomecellMember(getAfter(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid)
+              ))
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(roomId) && isValidId(userId)
+          && isValidVideoRoomParticipant(incoming(), roomId, userId)
+          && incoming().roomId == existing().roomId
+          && incoming().userId == existing().userId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/video_rooms/$(roomId))
+          && get(/databases/$(database)/documents/video_rooms/$(roomId)).data.status == 'active'
+          && (
+            (userId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['camOn', 'micOn', 'updatedAt'])) ||
+            ((get(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid ||
+              ('homecellId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+                isHomecellStaff(get(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid)))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['micOn', 'camOn', 'updatedAt']))
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/video_rooms/$(roomId))
+          && (
+            userId == request.auth.uid ||
+            get(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid ||
+            ('homecellId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+              isHomecellStaff(get(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid)) ||
+            isAdmin()
+          );
+      }
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(messageId) && exists(/databases/$(database)/documents/video_rooms/$(roomId)) && (
+          get(/databases/$(database)/documents/video_rooms/$(roomId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid ||
+          ('calleeId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+            get(/databases/$(database)/documents/video_rooms/$(roomId)).data.calleeId == request.auth.uid) ||
+          ('homecellId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid)) ||
+          (get(/databases/$(database)/documents/video_rooms/$(roomId)).data.roomType != 'direct_call' && isAdmin())
+        );
+        allow list: if isSignedIn() && resource.data.roomId == roomId && exists(/databases/$(database)/documents/video_rooms/$(roomId)) && (
+          get(/databases/$(database)/documents/video_rooms/$(roomId)).data.visibility == 'public' ||
+          get(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid ||
+          ('calleeId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+            get(/databases/$(database)/documents/video_rooms/$(roomId)).data.calleeId == request.auth.uid) ||
+          ('homecellId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+            isHomecellMember(get(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid)) ||
+          (get(/databases/$(database)/documents/video_rooms/$(roomId)).data.roomType != 'direct_call' && isAdmin())
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(roomId) && isValidId(messageId)
+          && isValidVideoRoomMessage(incoming(), roomId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/video_rooms/$(roomId))
+          && get(/databases/$(database)/documents/video_rooms/$(roomId)).data.status == 'active'
+          && (
+            get(/databases/$(database)/documents/video_rooms/$(roomId)).data.visibility == 'public' ||
+            get(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid ||
+            ('calleeId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+              get(/databases/$(database)/documents/video_rooms/$(roomId)).data.calleeId == request.auth.uid) ||
+            ('homecellId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+              isHomecellMember(get(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid))
+          );
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId) && isValidId(messageId)
+          && exists(/databases/$(database)/documents/video_rooms/$(roomId))
+          && (
+            existing().senderId == request.auth.uid ||
+            get(/databases/$(database)/documents/video_rooms/$(roomId)).data.hostId == request.auth.uid ||
+            ('homecellId' in get(/databases/$(database)/documents/video_rooms/$(roomId)).data &&
+              isHomecellStaff(get(/databases/$(database)/documents/video_rooms/$(roomId)).data.homecellId, request.auth.uid)) ||
+            isAdmin()
+          );
+      }
+    }
+
+    // Public Sponsored Ads (Unpaid/pending ads remain private to owner/admin until verified payment or admin approval)
+    match /ads/{adId} {
+      allow get: if isSignedIn() && isValidId(adId) && (
+        resource == null ||
+        (existing().visibility == 'public' && (!('billingStatus' in existing()) || existing().billingStatus == 'paid')) ||
+        isOwner(existing().ownerId) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        (resource.data.visibility == 'public' && resource.data.billingStatus == 'paid') ||
+        resource.data.ownerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(adId)
+        && isValidAd(incoming())
+        && incoming().ownerId == request.auth.uid
+        && (
+          (isAdmin()
+            && incoming().visibility in ['public', 'pending', 'private']
+            && (!('billingStatus' in incoming()) || incoming().billingStatus in ['paid', 'pending_payment', 'preview_test'])
+            && (incoming().visibility != 'public' || !('billingStatus' in incoming()) || incoming().billingStatus == 'paid')) ||
+          (incoming().visibility == 'pending' && incoming().billingStatus == 'pending_payment')
+        )
+        && incoming().clicksCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(adId)
+        && isValidAd(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isOwner(existing().ownerId)
+            && incoming().visibility == existing().visibility
+            && ((!('billingStatus' in existing()) && !('billingStatus' in incoming())) || ('billingStatus' in existing() && 'billingStatus' in incoming() && incoming().billingStatus == existing().billingStatus))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['brandName', 'headline', 'body', 'ctaLabel', 'targetUrl', 'category', 'format', 'theme', 'imageData', 'updatedAt']))
+          || (existing().visibility == 'public'
+            && (!('billingStatus' in existing()) || existing().billingStatus == 'paid')
+            && incoming().visibility == existing().visibility
+            && incoming().diff(existing()).affectedKeys().hasOnly(['clicksCount', 'updatedAt'])
+            && incoming().clicksCount == existing().clicksCount + 1
+            && !exists(/databases/$(database)/documents/ads/$(adId)/clicks/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/ads/$(adId)/clicks/$(request.auth.uid)))
+        );
+      allow delete: if isVerifiedUser() && isValidId(adId) && (isOwner(existing().ownerId) || isAdmin());
+
+      match /clicks/{userId} {
+        allow get: if isSignedIn() && isValidId(adId) && isValidId(userId) && exists(/databases/$(database)/documents/ads/$(adId)) && (
+          userId == request.auth.uid ||
+          get(/databases/$(database)/documents/ads/$(adId)).data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          get(/databases/$(database)/documents/ads/$(adId)).data.ownerId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(adId) && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidAdClick(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/ads/$(adId))
+          && get(/databases/$(database)/documents/ads/$(adId)).data.visibility == 'public'
+          && (!('billingStatus' in get(/databases/$(database)/documents/ads/$(adId)).data) ||
+            get(/databases/$(database)/documents/ads/$(adId)).data.billingStatus == 'paid');
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(adId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/ads/$(adId))
+          && (userId == request.auth.uid || get(/databases/$(database)/documents/ads/$(adId)).data.ownerId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Durable Private Direct Messages (Participant-Isolated)
+    match /dm_threads/{threadId} {
+      allow get: if isSignedIn() && isValidId(threadId) && (
+        resource == null ||
+        request.auth.uid in existing().participantIds
+      );
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+      allow create: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidDmThread(incoming())
+        && incoming().createdBy == request.auth.uid
+        && request.auth.uid in incoming().participantIds
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(threadId)
+        && isValidDmThread(incoming())
+        && request.auth.uid in existing().participantIds
+        && incoming().createdBy == existing().createdBy
+        && incoming().isGroup == existing().isGroup
+        && incoming().participantIds == existing().participantIds
+        && incoming().participantNames == existing().participantNames
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAtMs', 'updatedAt', 'title']);
+      allow delete: if isVerifiedUser() && isValidId(threadId) && (existing().createdBy == request.auth.uid || isAdmin());
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(threadId) && isValidId(messageId)
+          && exists(/databases/$(database)/documents/dm_threads/$(threadId))
+          && request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participantIds;
+        allow list: if isSignedIn()
+          && resource.data.threadId == threadId
+          && request.auth.uid in resource.data.participantIds
+          && exists(/databases/$(database)/documents/dm_threads/$(threadId))
+          && request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participantIds;
+        allow create: if isVerifiedUser()
+          && isValidId(threadId) && isValidId(messageId)
+          && isValidDmMessage(incoming(), threadId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/dm_threads/$(threadId))
+          && request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participantIds
+          && incoming().participantIds == get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participantIds;
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(threadId) && isValidId(messageId)
+          && exists(/databases/$(database)/documents/dm_threads/$(threadId))
+          && (
+            isAdmin() ||
+            (request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participantIds &&
+              (existing().senderId == request.auth.uid || get(/databases/$(database)/documents/dm_threads/$(threadId)).data.createdBy == request.auth.uid))
+          );
+      }
+    }
+
+    // Community Bible Studies & Discussions
+    match /bible_studies/{studyId} {
+      allow get: if isSignedIn() && isValidId(studyId) && (resource == null || existing().visibility == 'public' || isOwner(existing().authorId) || isAdmin());
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+      allow create: if isVerifiedUser()
+        && isValidId(studyId)
+        && isValidBibleStudy(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().visibility == 'public'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(studyId)
+        && (isOwner(existing().authorId) || isAdmin())
+        && isValidBibleStudy(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().visibility == existing().visibility
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'passageRef', 'book', 'chapter', 'category', 'summary', 'questions', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(studyId) && (isOwner(existing().authorId) || isAdmin());
+
+      match /discussions/{commentId} {
+        allow get: if isSignedIn() && isValidId(studyId) && isValidId(commentId) && exists(/databases/$(database)/documents/bible_studies/$(studyId));
+        allow list: if isSignedIn() && resource.data.studyId == studyId;
+        allow create: if isVerifiedUser()
+          && isValidId(studyId) && isValidId(commentId)
+          && isValidBibleStudyDiscussion(incoming(), studyId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/bible_studies/$(studyId));
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(studyId) && isValidId(commentId)
+          && exists(/databases/$(database)/documents/bible_studies/$(studyId))
+          && (isOwner(existing().authorId) || get(/databases/$(database)/documents/bible_studies/$(studyId)).data.authorId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Community Bible Trivia Questions
+    match /bible_trivia_questions/{questionId} {
+      allow get: if isSignedIn() && isValidId(questionId) && (resource == null || existing().visibility == 'public' || isOwner(existing().authorId) || isAdmin());
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+      allow create: if isVerifiedUser()
+        && isValidId(questionId)
+        && isValidBibleTriviaQuestion(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().visibility == 'public'
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(questionId) && (isOwner(existing().authorId) || isAdmin());
+    }
+
+    // Public Bible Trivia Leaderboard Scores (Trusted Admin/Backend writes only; clients cannot forge raw scores)
+    match /bible_trivia_scores/{scoreId} {
+      allow get: if isSignedIn() && isValidId(scoreId) && (resource == null || existing().visibility == 'public' || isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+      allow create: if isAdmin()
+        && isValidId(scoreId)
+        && isValidBibleTriviaScore(incoming())
+        && incoming().visibility == 'public'
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(scoreId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // CollectionGroup read rules for user's own Homecell memberships & pending invitations
+    match /{path=**}/members/{userId} {
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /{path=**}/requests/{userId} {
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // Homecells: Christian Community Fellowship Groups
+    match /homecells/{homecellId} {
+      allow get: if isSignedIn() && isValidId(homecellId) && (
+        resource == null ||
+        existing().visibility == 'public' ||
+        existing().ownerId == request.auth.uid ||
+        isHomecellMember(homecellId, request.auth.uid) ||
+        hasHomecellInvite(homecellId, request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.visibility == 'public' ||
+        resource.data.ownerId == request.auth.uid
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(homecellId)
+        && isValidHomecellRoom(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().memberCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(homecellId)
+        && isValidHomecellRoom(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isHomecellOwnerOrLeader(homecellId, request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'studyTopic', 'leaderId', 'leaderName',
+              'imageUrl', 'visibility', 'maxParticipants', 'nextMeetingAtMs',
+              'nextMeetingTitle', 'activeLiveSessionId', 'activeCallRoomId', 'updatedAt'
+            ])) ||
+          (isHomecellStaff(homecellId, request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nextMeetingAtMs', 'nextMeetingTitle', 'activeLiveSessionId', 'activeCallRoomId', 'updatedAt'
+            ])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt']) && (
+            // Public self-join OR invited join: atomically creates caller member doc and stays within capacity
+            (incoming().memberCount == existing().memberCount + 1
+              && existing().memberCount < existing().maxParticipants
+              && (existing().visibility == 'public' || hasHomecellInvite(homecellId, request.auth.uid))
+              && !isHomecellMember(homecellId, request.auth.uid)
+              && existsAfter(/databases/$(database)/documents/homecells/$(homecellId)/members/$(request.auth.uid))) ||
+            // Self-leave: non-owner removes own member doc
+            (existing().memberCount > 1
+              && incoming().memberCount == existing().memberCount - 1
+              && isHomecellMember(homecellId, request.auth.uid)
+              && request.auth.uid != existing().ownerId
+              && !existsAfter(/databases/$(database)/documents/homecells/$(homecellId)/members/$(request.auth.uid)))
+          )) ||
+          // Staff approving a member (+1) or removing a non-owner member (-1) atomically via lastModeratedUid
+          (isHomecellStaff(homecellId, request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'lastModeratedUid', 'updatedAt'])
+            && 'lastModeratedUid' in incoming()
+            && (
+              (incoming().memberCount == existing().memberCount + 1
+                && existing().memberCount < existing().maxParticipants
+                && !exists(/databases/$(database)/documents/homecells/$(homecellId)/members/$(incoming().lastModeratedUid))
+                && existsAfter(/databases/$(database)/documents/homecells/$(homecellId)/members/$(incoming().lastModeratedUid))) ||
+              (existing().memberCount > 1
+                && incoming().memberCount == existing().memberCount - 1
+                && incoming().lastModeratedUid != existing().ownerId
+                && exists(/databases/$(database)/documents/homecells/$(homecellId)/members/$(incoming().lastModeratedUid))
+                && !existsAfter(/databases/$(database)/documents/homecells/$(homecellId)/members/$(incoming().lastModeratedUid)))
+            ))
+        );
+      allow delete: if isVerifiedUser() && isValidId(homecellId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /members/{userId} {
+        allow get: if isSignedIn() && isValidId(homecellId) && isValidId(userId) && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+          isHomecellMember(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.homecellId == homecellId && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+          isHomecellMember(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(userId)
+          && isValidHomecellMember(incoming(), homecellId, userId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            // Owner initializing own member record on room creation (same batch or post-create)
+            (userId == request.auth.uid
+              && incoming().role == 'owner'
+              && (
+                (exists(/databases/$(database)/documents/homecells/$(homecellId))
+                  && get(/databases/$(database)/documents/homecells/$(homecellId)).data.ownerId == request.auth.uid) ||
+                (!exists(/databases/$(database)/documents/homecells/$(homecellId))
+                  && existsAfter(/databases/$(database)/documents/homecells/$(homecellId))
+                  && getAfter(/databases/$(database)/documents/homecells/$(homecellId)).data.ownerId == request.auth.uid)
+              )) ||
+            // Joining an existing room (atomically increments memberCount)
+            (exists(/databases/$(database)/documents/homecells/$(homecellId))
+              && existsAfter(/databases/$(database)/documents/homecells/$(homecellId))
+              && getAfter(/databases/$(database)/documents/homecells/$(homecellId)).data.memberCount == get(/databases/$(database)/documents/homecells/$(homecellId)).data.memberCount + 1
+              && get(/databases/$(database)/documents/homecells/$(homecellId)).data.memberCount < get(/databases/$(database)/documents/homecells/$(homecellId)).data.maxParticipants
+              && incoming().role == 'member'
+              && (
+                (userId == request.auth.uid
+                  && get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public') ||
+                (userId == request.auth.uid
+                  && hasHomecellInvite(homecellId, userId)) ||
+                (isHomecellStaff(homecellId, request.auth.uid)
+                  && exists(/databases/$(database)/documents/homecells/$(homecellId)/requests/$(userId))
+                  && get(/databases/$(database)/documents/homecells/$(homecellId)/requests/$(userId)).data.status == 'pending')
+              ))
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(userId)
+          && isValidHomecellMember(incoming(), homecellId, userId)
+          && incoming().homecellId == existing().homecellId
+          && incoming().userId == existing().userId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/homecells/$(homecellId))
+          && (
+            isAdmin() ||
+            // Self updating own profile snapshot without changing role
+            (userId == request.auth.uid
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'initials', 'photoUrl', 'updatedAt'])) ||
+            // Owner assigning leader / moderator / member roles (cannot change owner)
+            (get(/databases/$(database)/documents/homecells/$(homecellId)).data.ownerId == request.auth.uid
+              && existing().role != 'owner'
+              && incoming().role in ['leader', 'moderator', 'member']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])) ||
+            // Group Leader assigning moderator / member roles for non-owners/non-leaders
+            (isHomecellOwnerOrLeader(homecellId, request.auth.uid)
+              && existing().role in ['moderator', 'member']
+              && incoming().role in ['moderator', 'member']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(userId)
+          && exists(/databases/$(database)/documents/homecells/$(homecellId))
+          && (
+            // Owner or Admin deleting the entire room atomically with member cleanup
+            ((get(/databases/$(database)/documents/homecells/$(homecellId)).data.ownerId == request.auth.uid || isAdmin())
+              && !existsAfter(/databases/$(database)/documents/homecells/$(homecellId))) ||
+            // Single member leave or staff removal (atomically decrements memberCount)
+            (existsAfter(/databases/$(database)/documents/homecells/$(homecellId))
+              && getAfter(/databases/$(database)/documents/homecells/$(homecellId)).data.memberCount == get(/databases/$(database)/documents/homecells/$(homecellId)).data.memberCount - 1
+              && (
+                isAdmin() ||
+                (userId == request.auth.uid && existing().role != 'owner') ||
+                (get(/databases/$(database)/documents/homecells/$(homecellId)).data.ownerId == request.auth.uid && existing().role != 'owner') ||
+                (isHomecellOwnerOrLeader(homecellId, request.auth.uid) && existing().role in ['moderator', 'member']) ||
+                (isHomecellStaff(homecellId, request.auth.uid) && existing().role == 'member')
+              ))
+          );
+      }
+
+      match /requests/{userId} {
+        allow get: if isSignedIn() && isValidId(homecellId) && isValidId(userId) && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          userId == request.auth.uid ||
+          isHomecellStaff(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.homecellId == homecellId && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          resource.data.userId == request.auth.uid ||
+          isHomecellStaff(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(userId)
+          && isValidHomecellJoinRequest(incoming(), homecellId, userId)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/homecells/$(homecellId))
+          && (
+            (userId == request.auth.uid && incoming().kind == 'request') ||
+            (isHomecellStaff(homecellId, request.auth.uid) && incoming().kind == 'invite' && incoming().invitedBy == request.auth.uid)
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(userId)
+          && isValidHomecellJoinRequest(incoming(), homecellId, userId)
+          && incoming().homecellId == existing().homecellId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/homecells/$(homecellId))
+          && (
+            isAdmin() ||
+            (isHomecellStaff(homecellId, request.auth.uid)
+              && existing().status == 'pending'
+              && incoming().status in ['approved', 'rejected']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (userId == request.auth.uid
+              && existing().kind == 'invite'
+              && existing().status == 'pending'
+              && incoming().status in ['approved', 'rejected']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (userId == request.auth.uid
+              && existing().status == 'rejected'
+              && incoming().kind == 'request'
+              && incoming().status == 'pending'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'message', 'status', 'updatedAt'])) ||
+            (isHomecellStaff(homecellId, request.auth.uid)
+              && existing().status == 'rejected'
+              && incoming().kind == 'invite'
+              && incoming().status == 'pending'
+              && incoming().invitedBy == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'invitedBy', 'invitedByName', 'message', 'status', 'updatedAt']))
+          );
+        allow delete: if isVerifiedUser() && isValidId(homecellId) && isValidId(userId) && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          userId == request.auth.uid || isHomecellStaff(homecellId, request.auth.uid) || isAdmin()
+        );
+      }
+
+      match /meetings/{meetingId} {
+        allow get: if isSignedIn() && isValidId(homecellId) && isValidId(meetingId) && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+          isHomecellMember(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.homecellId == homecellId && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+          isHomecellMember(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(meetingId)
+          && isValidHomecellMeeting(incoming(), homecellId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (exists(/databases/$(database)/documents/homecells/$(homecellId))
+              && (isHomecellStaff(homecellId, request.auth.uid) || isAdmin())) ||
+            (!exists(/databases/$(database)/documents/homecells/$(homecellId))
+              && existsAfter(/databases/$(database)/documents/homecells/$(homecellId))
+              && getAfter(/databases/$(database)/documents/homecells/$(homecellId)).data.ownerId == request.auth.uid
+              && existsAfter(/databases/$(database)/documents/homecells/$(homecellId)/members/$(request.auth.uid))
+              && getAfter(/databases/$(database)/documents/homecells/$(homecellId)/members/$(request.auth.uid)).data.role == 'owner')
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(meetingId)
+          && isValidHomecellMeeting(incoming(), homecellId)
+          && incoming().homecellId == existing().homecellId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isHomecellStaff(homecellId, request.auth.uid) || isAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'topic', 'scheduledAtMs', 'meetingMode', 'announcementNote', 'status', 'linkedRoomId', 'updatedAt']);
+        allow delete: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(meetingId)
+          && exists(/databases/$(database)/documents/homecells/$(homecellId))
+          && (isHomecellStaff(homecellId, request.auth.uid) || isAdmin());
+      }
+
+      match /discussions/{postId} {
+        allow get: if isSignedIn() && isValidId(homecellId) && isValidId(postId) && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+          isHomecellMember(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.homecellId == homecellId && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+          isHomecellMember(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(postId)
+          && isValidHomecellDiscussion(incoming(), homecellId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/homecells/$(homecellId))
+          && isHomecellMember(homecellId, request.auth.uid)
+          && (!('parentPostId' in incoming()) || exists(/databases/$(database)/documents/homecells/$(homecellId)/discussions/$(incoming().parentPostId)));
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(postId)
+          && exists(/databases/$(database)/documents/homecells/$(homecellId))
+          && (existing().authorId == request.auth.uid || isHomecellStaff(homecellId, request.auth.uid) || isAdmin());
+
+        match /reactions/{userId} {
+          allow get: if isSignedIn() && isValidId(homecellId) && isValidId(postId) && isValidId(userId) && exists(/databases/$(database)/documents/homecells/$(homecellId)/discussions/$(postId)) && (
+            get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+            isHomecellMember(homecellId, request.auth.uid) ||
+            isAdmin()
+          );
+          allow list: if isSignedIn() && resource.data.targetId == postId
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+              get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+              isHomecellMember(homecellId, request.auth.uid) ||
+              isAdmin()
+            );
+          allow create: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(postId) && isValidId(userId)
+            && userId == request.auth.uid
+            && isValidReaction(incoming(), postId, userId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/discussions/$(postId))
+            && isHomecellMember(homecellId, request.auth.uid);
+          allow update: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(postId) && isValidId(userId)
+            && userId == request.auth.uid
+            && isValidReaction(incoming(), postId, userId)
+            && incoming().userId == existing().userId
+            && incoming().targetId == existing().targetId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reaction', 'updatedAt'])
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/discussions/$(postId))
+            && isHomecellMember(homecellId, request.auth.uid);
+          allow delete: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(postId) && isValidId(userId)
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/discussions/$(postId))
+            && (userId == request.auth.uid || isHomecellStaff(homecellId, request.auth.uid) || isAdmin());
+        }
+      }
+
+      match /prayers/{prayerId} {
+        allow get: if isSignedIn() && isValidId(homecellId) && isValidId(prayerId) && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          (existing().isPrivate == false && (
+            get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+            isHomecellMember(homecellId, request.auth.uid)
+          )) ||
+          existing().authorId == request.auth.uid ||
+          isHomecellStaff(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && resource.data.homecellId == homecellId && exists(/databases/$(database)/documents/homecells/$(homecellId)) && (
+          (resource.data.isPrivate == false && (
+            get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+            isHomecellMember(homecellId, request.auth.uid)
+          )) ||
+          resource.data.authorId == request.auth.uid ||
+          isHomecellStaff(homecellId, request.auth.uid) ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(prayerId)
+          && isValidHomecellPrayer(incoming(), homecellId)
+          && incoming().authorId == request.auth.uid
+          && incoming().supportCount == 0
+          && incoming().isAnswered == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/homecells/$(homecellId))
+          && isHomecellMember(homecellId, request.auth.uid);
+        allow update: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(prayerId)
+          && isValidHomecellPrayer(incoming(), homecellId)
+          && incoming().homecellId == existing().homecellId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (existing().authorId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'text', 'isPrivate', 'isAnswered', 'answeredNote', 'updatedAt'])) ||
+            (isHomecellMember(homecellId, request.auth.uid)
+              && (!existing().isPrivate || existing().authorId == request.auth.uid || isHomecellStaff(homecellId, request.auth.uid))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['supportCount', 'updatedAt'])
+              && (
+                (incoming().supportCount == existing().supportCount + 1
+                  && !exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)/supporters/$(request.auth.uid))
+                  && existsAfter(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)/supporters/$(request.auth.uid))) ||
+                (existing().supportCount > 0
+                  && incoming().supportCount == existing().supportCount - 1
+                  && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)/supporters/$(request.auth.uid))
+                  && !existsAfter(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)/supporters/$(request.auth.uid)))
+              ))
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(homecellId) && isValidId(prayerId)
+          && exists(/databases/$(database)/documents/homecells/$(homecellId))
+          && (existing().authorId == request.auth.uid || isHomecellStaff(homecellId, request.auth.uid) || isAdmin());
+
+        match /supporters/{userId} {
+          allow get: if isSignedIn() && isValidId(homecellId) && isValidId(prayerId) && isValidId(userId)
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId))
+            && (
+              (get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.isPrivate == false &&
+                (isHomecellMember(homecellId, request.auth.uid) || get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public')) ||
+              get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.authorId == request.auth.uid ||
+              isHomecellStaff(homecellId, request.auth.uid) ||
+              isAdmin()
+            );
+          allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+          allow create: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(prayerId) && isValidId(userId)
+            && userId == request.auth.uid
+            && isValidHomecellPrayerSupporter(incoming(), userId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId))
+            && isHomecellMember(homecellId, request.auth.uid)
+            && (get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.isPrivate == false
+              || get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.authorId == request.auth.uid
+              || isHomecellStaff(homecellId, request.auth.uid));
+          allow update: if false;
+          allow delete: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(prayerId) && isValidId(userId)
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId))
+            && (userId == request.auth.uid || isHomecellStaff(homecellId, request.auth.uid) || isAdmin());
+        }
+
+        match /comments/{commentId} {
+          allow get: if isSignedIn() && isValidId(homecellId) && isValidId(prayerId) && isValidId(commentId)
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)) && (
+              (get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.isPrivate == false && (
+                get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+                isHomecellMember(homecellId, request.auth.uid)
+              )) ||
+              get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.authorId == request.auth.uid ||
+              isHomecellStaff(homecellId, request.auth.uid) ||
+              isAdmin()
+            );
+          allow list: if isSignedIn() && resource.data.prayerId == prayerId
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)) && (
+              (get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.isPrivate == false && (
+                get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+                isHomecellMember(homecellId, request.auth.uid)
+              )) ||
+              get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.authorId == request.auth.uid ||
+              isHomecellStaff(homecellId, request.auth.uid) ||
+              isAdmin()
+            );
+          allow create: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(prayerId) && isValidId(commentId)
+            && isValidHomecellPrayerComment(incoming(), prayerId)
+            && incoming().authorId == request.auth.uid
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId))
+            && isHomecellMember(homecellId, request.auth.uid)
+            && (get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.isPrivate == false
+              || get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.authorId == request.auth.uid
+              || isHomecellStaff(homecellId, request.auth.uid));
+          allow update: if false;
+          allow delete: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(prayerId) && isValidId(commentId)
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId))
+            && (existing().authorId == request.auth.uid || isHomecellStaff(homecellId, request.auth.uid) || isAdmin());
+        }
+
+        match /reactions/{userId} {
+          allow get: if isSignedIn() && isValidId(homecellId) && isValidId(prayerId) && isValidId(userId)
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)) && (
+              (get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.isPrivate == false && (
+                get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+                isHomecellMember(homecellId, request.auth.uid)
+              )) ||
+              get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.authorId == request.auth.uid ||
+              isHomecellStaff(homecellId, request.auth.uid) ||
+              isAdmin()
+            );
+          allow list: if isSignedIn() && resource.data.targetId == prayerId
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)) && (
+              (get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.isPrivate == false && (
+                get(/databases/$(database)/documents/homecells/$(homecellId)).data.visibility == 'public' ||
+                isHomecellMember(homecellId, request.auth.uid)
+              )) ||
+              get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.authorId == request.auth.uid ||
+              isHomecellStaff(homecellId, request.auth.uid) ||
+              isAdmin()
+            );
+          allow create: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(prayerId) && isValidId(userId)
+            && userId == request.auth.uid
+            && isValidReaction(incoming(), prayerId, userId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId))
+            && isHomecellMember(homecellId, request.auth.uid)
+            && (get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.isPrivate == false
+              || get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.authorId == request.auth.uid
+              || isHomecellStaff(homecellId, request.auth.uid));
+          allow update: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(prayerId) && isValidId(userId)
+            && userId == request.auth.uid
+            && isValidReaction(incoming(), prayerId, userId)
+            && incoming().userId == existing().userId
+            && incoming().targetId == existing().targetId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reaction', 'updatedAt'])
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId))
+            && isHomecellMember(homecellId, request.auth.uid)
+            && (get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.isPrivate == false
+              || get(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId)).data.authorId == request.auth.uid
+              || isHomecellStaff(homecellId, request.auth.uid));
+          allow delete: if isVerifiedUser()
+            && isValidId(homecellId) && isValidId(prayerId) && isValidId(userId)
+            && exists(/databases/$(database)/documents/homecells/$(homecellId)/prayers/$(prayerId))
+            && (userId == request.auth.uid || isHomecellStaff(homecellId, request.auth.uid) || isAdmin());
+        }
+      }
+    }
+  }
+}
